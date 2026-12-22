@@ -1,0 +1,882 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Blocks every network request: nothing loaded into this page can leave the computer. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Case Presentation</title>
+<style>
+:root{--bg:#14181d;--panel:#1c2229;--raise:#27303a;--line:#36414d;--ink:#e8edf2;--dim:#9caab8;--live:#e5484d;--act:#4c9be8;--ok:#46b27a;--warn:#e2a93b}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI",system-ui,Arial,sans-serif;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:var(--raise);border:1px solid var(--line);border-radius:6px;padding:5px 10px;cursor:pointer}
+button:hover:not(:disabled){border-color:var(--act)}
+button:disabled{opacity:.4;cursor:default}
+button.on{background:var(--act);border-color:var(--act);color:#071019}
+button.primary{background:var(--act);border-color:var(--act);color:#071019;font-weight:600}
+button.danger{color:#ff9a9d}
+:focus-visible{outline:2px solid var(--act);outline-offset:1px}
+input,select,textarea{background:#11151a;border:1px solid var(--line);border-radius:6px;padding:6px 8px;width:100%}
+input[type=checkbox]{width:auto}
+textarea{resize:vertical;min-height:60px}
+label{display:block;color:var(--dim);font-size:12.5px}
+label>input,label>select,label>textarea{color:var(--ink);font-size:14px;margin-top:3px}
+label.check{display:flex;align-items:center;gap:6px;white-space:nowrap}
+h2{font-size:13px;font-weight:600;color:var(--dim);margin:0 0 6px}
+.dim{color:var(--dim)} .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap} .grow{flex:1;min-width:0}
+.pre{white-space:pre-wrap;overflow-wrap:anywhere}
+
+/* Slide stage: a fixed 1920x1080 canvas scaled to fit, so preview and resident screen match */
+.stage{position:relative;overflow:hidden;background:#000;width:100%;height:100%}
+.box{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;overflow:hidden;background:#fff;color:#1a1a1a;font-family:Calibri,Carlito,"Segoe UI",Arial,sans-serif}
+.box.dark{background:#000;color:#f2f2f2}
+.slide{position:absolute;inset:0;transform-origin:0 0;display:flex;flex-direction:column;padding:60px 80px;gap:36px}
+.slide.full{padding:0}
+.slide .t{font-size:68px;line-height:1.15;font-weight:400;flex:none}
+.slide .b{flex:1;min-height:0;display:flex;gap:60px}
+.slide .x{flex:1;min-width:0;overflow:hidden;white-space:pre-wrap;overflow-wrap:break-word;line-height:1.35}
+.slide .x.side{flex:0 0 38%}
+.slide .x.big{display:flex;align-items:center;justify-content:center;text-align:center}
+.slide .g{flex:1;min-width:0;min-height:0;display:grid;gap:20px}
+.slide figure{margin:0;min-width:0;min-height:0;display:flex;flex-direction:column;position:relative}
+.slide figure img{flex:1;min-height:0;width:100%;object-fit:contain;display:block;user-select:none;-webkit-user-drag:none}
+.slide figcaption{text-align:center;font-size:32px;padding-top:8px;flex:none}
+.slide .n{position:absolute;right:16px;bottom:16px;font-size:28px;background:#000a;color:#fff;padding:2px 14px;border-radius:6px}
+.box svg.inkl{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+.laser{position:absolute;width:30px;height:30px;margin:-15px;border-radius:50%;background:radial-gradient(#fff 0 12%,#ff1e1e 35%,#f003 70%);pointer-events:none}
+.veil{position:absolute;inset:0;background:#000}
+.presenter .veil{background:#000c;color:#fff;display:flex;align-items:center;justify-content:center;font-size:64px}
+#hint{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;font-size:22px;background:#14181d;padding:30px}
+#screen{position:fixed;inset:0;cursor:none} body.mouse #screen{cursor:default}
+
+/* Presenter */
+#app{display:grid;grid-template-rows:auto 1fr;height:100%}
+header{display:flex;gap:10px;align-items:center;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
+header select{width:auto;max-width:300px;min-width:150px}
+#resident{width:150px}
+#conn{display:flex;align-items:center;gap:7px;white-space:nowrap}
+#conn i{width:10px;height:10px;border-radius:50%;background:var(--live)} #conn.up i{background:var(--ok)}
+#timer{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;min-width:92px;padding:2px 10px}
+#timer.low{background:var(--warn);color:#111} #timer.over{background:var(--live);color:#fff} #timer.paused{opacity:.65}
+#present{display:grid;grid-template-columns:minmax(290px,1fr) minmax(480px,1.75fr) minmax(290px,1fr);min-height:0}
+#present>section{min-height:0;padding:10px 12px;overflow:auto}
+#present>section+section{border-left:1px solid var(--line)}
+#tiles{margin-top:10px}
+.tg{display:grid;grid-template-columns:repeat(auto-fill,minmax(124px,1fr));gap:8px}
+.tile{position:relative}
+.tile>.go{width:100%;height:118px;padding:0;overflow:hidden;display:flex;flex-direction:column;text-align:left;border-width:2px}
+.tile img,.tile .tx{height:62px;width:100%;object-fit:cover;background:#0c0f13;flex:none;font-size:10px;line-height:1.3;color:var(--dim);padding:4px 6px;overflow:hidden}
+.tile img{padding:0}
+.tile .nm{padding:3px 6px;font-size:12.5px;line-height:1.2;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+.tile.seen img,.tile.seen .tx{opacity:.45} .tile.seen .cat::after{content:" ✓ shown";color:var(--ok)}
+.tile.live>.go{border-color:var(--live)}
+.tile .cat{display:block;font-size:11px;color:var(--dim)}
+.tile .peek{position:absolute;right:4px;top:4px;padding:0 6px;font-size:11px;background:#000b}
+#mid{display:flex;flex-direction:column;gap:8px}
+#liveHost{flex:none;height:auto;aspect-ratio:16/9;border:2px solid var(--line);border-radius:4px;overflow:hidden;touch-action:none}
+#liveHost.live{border-color:var(--live)}
+#notes{background:var(--panel);border-radius:6px;padding:10px 12px;font-size:16px;flex:1 0 70px;overflow:auto}
+.q{padding:8px 0;border-top:1px solid var(--line)}
+.q .a{color:var(--dim);margin:2px 0 5px}
+.crit{color:var(--warn);font-weight:600}
+.marks button{padding:2px 9px;font-size:12.5px}
+.marks .m-hit.on{background:var(--ok);border-color:var(--ok)} .marks .m-partial.on{background:var(--warn);border-color:var(--warn)} .marks .m-miss.on{background:var(--live);border-color:var(--live);color:#fff}
+details{margin-bottom:10px} summary{cursor:pointer;color:var(--dim);font-weight:600;font-size:13px}
+
+/* Editor */
+#edit{display:grid;grid-template-columns:230px minmax(400px,1fr) minmax(420px,1.1fr);min-height:0}
+#edit>section{min-height:0;overflow:auto;padding:12px}
+#edit>section+section{border-left:1px solid var(--line)}
+.stack{display:flex;flex-direction:column;gap:9px}
+.item{display:flex;gap:8px;align-items:center;padding:5px 7px;border:1px solid var(--line);border-radius:6px;margin-bottom:5px;cursor:pointer}
+.item.sel{border-color:var(--act);background:var(--raise)}
+.item img,.item .ph{width:46px;height:32px;object-fit:cover;background:#0c0f13;border-radius:3px;flex:none}
+.item button,.mini{padding:1px 7px;font-size:12.5px}
+.pic{display:flex;gap:8px;align-items:center;margin-bottom:6px}
+.pic img{width:84px;height:56px;object-fit:contain;background:#000;flex:none}
+.qed{display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin-bottom:8px;align-items:start}
+.qed textarea{min-height:52px}
+.preview.stage,.preview{height:auto;aspect-ratio:16/9;border:1px solid var(--line);flex:none}
+.drop{border:1.5px dashed var(--line);border-radius:6px;padding:12px;text-align:center;color:var(--dim)}
+body.dragging .drop{border-color:var(--act);color:var(--ink)}
+hr{border:0;border-top:1px solid var(--line);width:100%;margin:8px 0}
+
+dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:16px;width:min(900px,94vw);max-height:94vh}
+dialog::backdrop{background:#000a}
+#redactC{max-width:100%;max-height:66vh;display:block;margin:10px auto;cursor:crosshair;touch-action:none}
+#toast{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);background:#f3f6f9;color:#111;border-radius:8px;padding:9px 16px;max-width:80vw;z-index:9}
+kbd{background:var(--raise);border:1px solid var(--line);border-radius:4px;padding:0 5px;font-size:12px}
+</style>
+</head>
+<body>
+
+<div id="screen" hidden></div>
+<div id="hint" hidden>Drag this window onto the projector or second monitor,<br>then click anywhere to go full screen (or press F11).</div>
+
+<div id="app" hidden>
+  <header>
+    <button id="modeP">Present</button><button id="modeE">Edit cases</button>
+    <select id="casePick" aria-label="Case"></select>
+    <input id="resident" placeholder="Resident" aria-label="Resident name">
+    <button id="timer" title="Click to start or pause. Starts by itself when you show the first exhibit.">0:00</button>
+    <button id="timerReset" title="Reset timer">↺</button>
+    <span class="grow"></span>
+    <button id="debriefB">Debrief</button>
+    <button id="themeB" title="Switch slide background between white and black"></button>
+    <button id="helpB" aria-label="Help">?</button>
+    <button id="conn"><i></i><span></span></button>
+  </header>
+
+  <main id="present">
+    <section>
+      <input id="search" placeholder="Find an exhibit:  /" aria-label="Find an exhibit">
+      <div id="tiles"></div>
+    </section>
+    <section id="mid">
+      <div id="liveHost" class="presenter"></div>
+      <div class="row">
+        <button data-tool="hand" title="Click a picture to enlarge it. Scroll to zoom, drag to move.">Zoom</button>
+        <button data-tool="laser" title="L">Laser</button>
+        <button data-tool="pen" title="P">Pen</button>
+        <button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button>
+        <button id="viewReset" title="Undo zoom and erase pen marks">Reset view</button>
+        <span id="sliceBox" class="row" hidden><button id="slPrev">◀</button><span id="slN"></span><button id="slNext">▶</button></span>
+        <span class="grow"></span>
+        <button id="backB" title="Backspace: return to whatever was on screen before">Back</button>
+        <button id="blankB" title="B">Black screen</button>
+      </div>
+      <form id="quick" class="row">
+        <input id="quickT" class="grow" placeholder="Type a finding and press Enter to put it on screen, e.g. BP 82/40, HR 128" aria-label="Text to put on screen">
+        <button>Show</button>
+      </form>
+      <div class="row" id="canned"></div>
+      <div id="notes" class="pre"></div>
+    </section>
+    <section>
+      <details open><summary>Case notes</summary><div id="caseNotes" class="pre"></div></details>
+      <h2 id="qHead">Questions</h2>
+      <div id="qs"></div>
+      <label style="margin-top:12px">Comments for debrief<textarea id="comment" rows="5"></textarea></label>
+    </section>
+  </main>
+
+  <main id="edit" hidden>
+    <section class="stack">
+      <button id="newCase" class="primary">New case</button>
+      <div id="caseList"></div>
+      <hr>
+      <button id="impPpt">Import PowerPoint…</button>
+      <button id="openFile">Open case file…</button>
+      <button id="saveAll">Save all cases to file</button>
+      <div id="dirty" class="dim"></div>
+      <hr>
+      <button id="wipe" class="danger">Remove all from this computer</button>
+      <p class="dim" style="margin:0">Cases stay in this browser until you remove them. The saved file is your real copy: keep it on your network drive or approved storage.</p>
+    </section>
+    <section id="caseEd" class="stack"></section>
+    <section id="exEd" class="stack"></section>
+  </main>
+</div>
+
+<dialog id="peekD"><div class="row"><b id="peekT" class="grow"></b><button id="peekShow" class="primary">Show to residents</button><button data-close>Close</button></div>
+  <div class="preview" id="peekHost" style="margin:10px 0"></div><div id="peekN" class="pre"></div></dialog>
+<dialog id="debD"><div class="row"><b class="grow">Debrief</b><button id="debCopy">Copy</button><button id="debSave">Save as text</button><button id="debNew" class="danger">Start next resident</button><button data-close>Close</button></div>
+  <textarea id="debT" readonly style="height:62vh;margin-top:10px;font-family:Consolas,monospace"></textarea></dialog>
+<dialog id="redD"><div class="row"><b class="grow">Drag a box, then black it out or crop to it</b><button id="redBlack">Black out</button><button id="redCrop">Crop</button><button id="redUndo">Undo</button><button id="redSave" class="primary">Save picture</button><button data-close>Cancel</button></div>
+  <canvas id="redactC"></canvas><div class="dim">Saving permanently replaces the picture in this case. The hidden area can't be recovered.</div></dialog>
+<dialog id="helpD"><div class="row"><b class="grow">How to run a session</b><button data-close>Close</button></div>
+  <ol>
+    <li>Set Windows to <b>Extend</b> your displays (Windows key + P), not Duplicate.</li>
+    <li>Click <b>Open resident screen</b>, drag that window to the projector and click it once to go full screen.</li>
+    <li>Pick a case. Click any exhibit to put it on screen. <b>Peek</b> shows it only to you.</li>
+    <li>Residents never see exhibit names, notes, questions or the timer.</li>
+  </ol>
+  <p><kbd>1</kbd>–<kbd>9</kbd> show exhibit &nbsp; <kbd>/</kbd> find, then <kbd>Enter</kbd> &nbsp; <kbd>→</kbd> <kbd>←</kbd> next / previous &nbsp; <kbd>Backspace</kbd> back &nbsp; <kbd>B</kbd> black screen &nbsp; <kbd>L</kbd> laser &nbsp; <kbd>P</kbd> pen &nbsp; <kbd>Esc</kbd> reset view</p>
+  <p class="dim">A slide clicker also works. Scroll over a picture to zoom, or to move through slices when the exhibit is a scrollable stack.</p></dialog>
+<div id="toast" role="status" hidden></div>
+<input type="file" id="picker" hidden>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const W = 1920, H = 1080;
+const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+function h(tag, props, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v);
+  }
+  e.append(...kids.flat().filter(k => k != null && k !== false));
+  return e;
+}
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const freshView = () => ({ z: 1, x: 0, y: 0, focus: null, slice: 0 });
+
+/* ---------- Slide stage (used by both windows) ---------- */
+class Stage {
+  constructor(host) {
+    this.host = host; host.classList.add('stage');
+    this.box = h('div', { className: 'box' }); host.append(this.box);
+    this.seq = 0; this.pub = null; this.view = freshView(); this.strokes = []; this.imgs = [];
+    this.laserEl = h('div', { className: 'laser', hidden: true });
+    this.veil = h('div', { className: 'veil', hidden: true }, host.classList.contains('presenter') ? 'Screen is black' : '');
+    new ResizeObserver(() => this.fit()).observe(host); this.fit();
+  }
+  fit() {
+    const w = this.host.clientWidth, hh = this.host.clientHeight; if (!w || !hh) return;
+    const s = Math.min(w / W, hh / H);
+    this.box.style.transform = `translate(${(w - W * s) / 2}px,${(hh - H * s) / 2}px) scale(${s})`;
+    if (this.needFit) this.layout();
+  }
+  async show(pub, view, strokes, dark) {
+    const seq = ++this.seq;
+    const imgs = (pub && pub.images || []).map(i => { const m = new Image(); m.src = i.src; m.alt = ''; return m; });
+    await Promise.all(imgs.map(m => m.decode().catch(() => {})));   // decode first so the swap never flashes
+    if (seq !== this.seq) return;
+    Object.assign(this, { pub, imgs, view: view || freshView(), strokes: strokes || [], dark });
+    this.layout();
+  }
+  layout() {
+    const { pub, imgs, view, box } = this;
+    box.className = 'box' + (this.dark ? ' dark' : '');
+    const s = this.slide = h('div', { className: 'slide' });
+    let txt = null;
+    const fig = (i) => h('figure', {}, imgs[i], pub.images[i].caption ? h('figcaption', {}, pub.images[i].caption) : null);
+    if (pub) {
+      const stack = pub.layout === 'stack' && imgs.length > 1;
+      if (view.focus != null && imgs[view.focus]) {
+        s.classList.add('full'); s.append(h('div', { className: 'b' }, h('div', { className: 'g' }, h('figure', {}, imgs[view.focus]))));
+      } else {
+        if (pub.title) s.append(h('div', { className: 't' }, pub.title));
+        const b = h('div', { className: 'b' });
+        if (pub.text) b.append(txt = h('div', { className: 'x' + (imgs.length ? ' side' : '') + (pub.big ? ' big' : '') }, pub.text));
+        if (imgs.length) {
+          const g = h('div', { className: 'g' });
+          if (stack) {
+            this.view.slice = clamp(view.slice, 0, imgs.length - 1);
+            const f = fig(this.view.slice); f.append(h('div', { className: 'n' }, `${this.view.slice + 1} / ${imgs.length}`)); g.append(f);
+          } else {
+            // choose the column count that makes the pictures largest
+            const aw = pub.text ? 1030 : 1760, ah = pub.title ? 840 : 960; let best = 1, area = 0;
+            for (let c = 1; c <= imgs.length; c++) {
+              const cw = aw / c, ch = ah / Math.ceil(imgs.length / c);
+              const a = imgs.reduce((t, m) => { const r = (m.naturalWidth || 4) / (m.naturalHeight || 3), w = Math.min(cw, ch * r); return t + w * w / r; }, 0);
+              if (a > area) { area = a; best = c; }
+            }
+            g.style.gridTemplateColumns = `repeat(${best},minmax(0,1fr))`; g.style.gridAutoRows = 'minmax(0,1fr)';
+            imgs.forEach((m, i) => { m.dataset.i = i; g.append(fig(i)); });
+          }
+          b.append(g);
+        }
+        s.append(b);
+      }
+    }
+    this.inkEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); this.inkEl.setAttribute('class', 'inkl');
+    s.append(this.inkEl);
+    box.replaceChildren(s, this.laserEl, this.veil);
+    this.needFit = !!txt && !txt.clientHeight;
+    if (txt) for (let f = pub.big ? 110 : 46; f >= 16; f -= 2) { txt.style.fontSize = f + 'px'; if (txt.scrollHeight <= txt.clientHeight && txt.scrollWidth <= txt.clientWidth) break; }
+    this.drawInk(this.strokes); this.applyZoom();
+  }
+  setView(v) {
+    const re = v.focus !== this.view.focus || v.slice !== this.view.slice;
+    this.view = { ...v }; re ? this.layout() : this.applyZoom();
+  }
+  applyZoom() { const v = this.view; if (this.slide) this.slide.style.transform = `translate(${v.x}px,${v.y}px) scale(${v.z})`; }
+  drawInk(strokes) {
+    this.strokes = strokes; if (!this.inkEl) return;
+    this.inkEl.replaceChildren(...strokes.map(p => {
+      const l = document.createElementNS('http://www.w3.org/2000/svg', 'polyline');
+      l.setAttribute('points', p.map(q => q.map(Math.round).join()).join(' '));
+      for (const [k, v] of Object.entries({ fill: 'none', stroke: '#ff2d2d', 'stroke-width': 7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) l.setAttribute(k, v);
+      return l;
+    }));
+  }
+  laser(p) { this.laserEl.hidden = !p; if (p) { this.laserEl.style.left = p[0] + 'px'; this.laserEl.style.top = p[1] + 'px'; } }
+  blank(b) { this.veil.hidden = !b; }
+  point(e) { const r = this.box.getBoundingClientRect(); return [(e.clientX - r.left) / r.width * W, (e.clientY - r.top) / r.height * H]; }
+}
+
+const TARGET = location.protocol.startsWith('http') ? location.origin : '*';   // file:// pages have no usable origin
+if (location.hash === '#screen') residentScreen(); else presenter();
+
+/* ---------- Resident window: a passive display ---------- */
+function residentScreen() {
+  $('screen').hidden = false;
+  const stage = new Stage($('screen')), id = uid();
+  let idle = true, mt;
+  const hint = () => { $('hint').hidden = !(idle && !document.fullscreenElement); };
+  if (!window.opener) $('hint').textContent = 'Open this screen from the presenter window.';
+  hint();
+  addEventListener('message', e => {
+    if (e.source !== window.opener || !e.data || e.data.ob !== 1) return;
+    const m = e.data;
+    if (m.type === 'show') { idle = !m.pub; hint(); stage.show(m.pub, m.view, m.strokes, m.dark); stage.blank(m.blank); }
+    if (m.type === 'view') stage.setView(m.view);
+    if (m.type === 'ink') stage.drawInk(m.strokes);
+    if (m.type === 'laser') stage.laser(m.p);
+    if (m.type === 'blank') stage.blank(m.blank);
+  });
+  const tell = m => { try { window.opener && window.opener.postMessage({ ob: 1, ...m }, TARGET); } catch (e) {} };
+  // Repeats so the link comes back by itself if the presenter page is refreshed
+  tell({ type: 'hello', id }); setInterval(() => tell({ type: 'hello', id }), 1000);
+  addEventListener('click', () => { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); });
+  document.addEventListener('fullscreenchange', hint);
+  addEventListener('keydown', e => { if (['ArrowRight', 'ArrowLeft', 'PageDown', 'PageUp', ' ', 'b', 'B', '.'].includes(e.key)) { e.preventDefault(); tell({ type: 'key', key: e.key }); } });
+  addEventListener('mousemove', () => { document.body.classList.add('mouse'); clearTimeout(mt); mt = setTimeout(() => document.body.classList.remove('mouse'), 1500); });
+}
+
+/* ---------- Presenter window ---------- */
+function presenter() {
+  document.title = 'Oral Boards: Presenter';
+  $('app').hidden = false;
+  const CATS = ['Opening', 'History', 'Exam & photos', 'Imaging', 'Labs', 'Pathology', 'Treatment', 'Complications', 'Other'];
+  const CANNED = ['Within normal limits', 'Not available', 'Not indicated at this time'];
+  let cases = [], caseId = null, exId = null, live = { kind: 'idle' }, hist = [], blank = false, view = freshView(), strokes = [], tool = 'hand', mode = 'present';
+  let aud = null, audId = null, db = null, ready = false;
+  const ls = { get(k) { try { return localStorage.getItem('ob.' + k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem('ob.' + k, v); } catch (e) {} } };
+  let dark = ls.get('dark') === '1', dirty = ls.get('dirty') === '1';
+  let ses = { resident: '', cases: {} };
+  try { ses = JSON.parse(sessionStorage.getItem('ob.ses')) || ses; } catch (e) {}
+  const saveSes = () => { try { sessionStorage.setItem('ob.ses', JSON.stringify({ ...ses, caseId, live })); } catch (e) {} };
+  const cur = () => cases.find(c => c.id === caseId);
+  const cs = (id = caseId) => ses.cases[id] ||= { marks: {}, seen: {}, events: [], comment: '', elapsed: 0, since: null };
+  const ordered = c => c ? CATS.flatMap(k => c.exhibits.filter(x => x.category === k)) : [];
+  const stage = new Stage($('liveHost')), peekStage = new Stage($('peekHost'));
+  let edStage = null;
+  let tt; const toast = (m, ms = 4000) => { $('toast').textContent = m; $('toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => $('toast').hidden = true, ms); };
+  const fmt = s => { const n = s < 0; s = Math.abs(Math.trunc(s)); return (n ? '-' : '') + Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+
+  /* storage */
+  const openDb = () => new Promise(res => {
+    try { const r = indexedDB.open('oral-boards', 1); r.onupgradeneeded = () => r.result.createObjectStore('cases', { keyPath: 'id' }); r.onsuccess = () => res(r.result); r.onerror = r.onblocked = () => res(null); } catch (e) { res(null); }
+  });
+  const dbDo = fn => new Promise((res, rej) => {
+    if (!db) return res(null);
+    const t = db.transaction('cases', 'readwrite'), r = fn(t.objectStore('cases'));
+    t.oncomplete = () => res(r && r.result); t.onerror = t.onabort = () => rej(t.error);
+  });
+  const setDirty = v => { dirty = v; ls.set('dirty', v ? '1' : '0'); $('dirty').textContent = v ? '● Changes not yet saved to a file' : ''; };
+  const timers = {};
+  const storeFail = () => toast('This browser could not store the case (full or blocked). Save to a file so you don\'t lose it.', 9000);
+  function touch(c, now) {
+    setDirty(true); clearTimeout(timers[c.id]);
+    timers[c.id] = setTimeout(() => { delete timers[c.id]; dbDo(s => s.put(c)).catch(storeFail); }, now ? 0 : 500);
+  }
+
+  /* resident window link */
+  const send = m => { if (aud && !aud.closed) aud.postMessage({ ob: 1, ...m }, TARGET); };
+  // Only these fields ever leave the presenter window. Names, notes and questions stay here.
+  const publicOf = x => ({ title: x.title, text: x.text, layout: x.layout, images: x.images.map(i => ({ src: i.src, caption: i.caption })) });
+  function livePub() {
+    if (live.kind === 'text') return { text: live.text, big: true, images: [] };
+    const x = live.kind === 'ex' && cur() && cur().exhibits.find(e => e.id === live.id);
+    return x ? publicOf(x) : null;
+  }
+  function push() {
+    const pub = livePub();
+    send({ type: 'show', pub, view, strokes, dark, blank });
+    stage.show(pub, { ...view }, strokes, dark); stage.blank(blank);
+  }
+  addEventListener('message', e => {
+    const m = e.data; if (!m || m.ob !== 1 || !e.source || e.source === window) return;
+    if (m.type === 'hello' && ready) { aud = e.source; if (m.id !== audId) { audId = m.id; push(); } connUi(); }
+    if (m.type === 'key' && e.source === aud) key(m.key);
+  });
+  function connUi() {
+    const up = !!(aud && !aud.closed && audId);
+    if (aud && aud.closed) { aud = null; audId = null; }
+    $('conn').className = up ? 'up' : ''; $('conn').lastChild.textContent = up ? 'Resident screen on' : 'Open resident screen';
+  }
+  $('conn').onclick = () => {
+    if (aud && !aud.closed) { aud.focus(); return; }
+    const w = window.open(location.href.split('#')[0] + '#screen', 'obResident', 'popup,width=1120,height=660');
+    if (!w) return toast('The browser blocked the second window. Allow pop-ups for this page (icon at the right of the address bar), then click again.', 9000);
+    aud = w; audId = null;
+  };
+
+  /* going live */
+  function go(next, keepHist) {
+    if (!keepHist && live.kind !== 'idle') hist.push(live);
+    live = next; blank = false; view = freshView(); strokes = [];
+    const c = cur();
+    if (c && next.kind !== 'idle' && !keepHist) {
+      const s = cs();
+      if (!s.elapsed && !s.since) s.since = Date.now();
+      const x = next.kind === 'ex' && c.exhibits.find(e => e.id === next.id);
+      if (x) s.seen[x.id] = 1;
+      s.events.push({ t: elapsed(), what: x ? x.label || x.title || 'Exhibit' : '“' + next.text + '”' });
+    }
+    push(); saveSes(); drawLive();
+  }
+  const showEx = x => { if (!(live.kind === 'ex' && live.id === x.id)) go({ kind: 'ex', id: x.id }); else if (blank) toggleBlank(); };
+  const back = () => { if (hist.length) go(hist.pop(), true); };
+  function step(d) {
+    const l = ordered(cur()); let last = live;
+    if (last.kind !== 'ex') last = hist.filter(q => q.kind === 'ex').pop();
+    const i = last ? l.findIndex(x => x.id === last.id) : -1, x = l[i < 0 ? 0 : i + d];
+    if (x) showEx(x);
+  }
+  function toggleBlank() { blank = !blank; stage.blank(blank); send({ type: 'blank', blank }); drawLive(); }
+  function setView(v) {
+    v.z = clamp(v.z, 1, 8); v.x = clamp(v.x, W * (1 - v.z), 0); v.y = clamp(v.y, H * (1 - v.z), 0);
+    view = v; stage.setView(v); send({ type: 'view', view: v }); drawSlice();
+  }
+  const zoomAt = (f, p = [W / 2, H / 2]) => { const z = clamp(view.z * f, 1, 8), k = z / view.z; setView({ ...view, z, x: p[0] - (p[0] - view.x) * k, y: p[1] - (p[1] - view.y) * k }); };
+  const setInk = s => { strokes = s; stage.drawInk(s); send({ type: 'ink', strokes: s }); };
+  const setLaser = p => { stage.laser(p); send({ type: 'laser', p }); };
+  function setTool(t) { tool = t; setLaser(null); document.querySelectorAll('[data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t)); $('liveHost').style.cursor = t === 'laser' ? 'none' : t === 'pen' ? 'crosshair' : 'zoom-in'; }
+  document.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+  const isStack = () => { const p = livePub(); return !!p && p.layout === 'stack' && p.images.length > 1; };
+  const slice = d => { const p = livePub(); if (isStack()) setView({ ...view, slice: clamp(view.slice + d, 0, p.images.length - 1) }); };
+  function drawSlice() { $('sliceBox').hidden = !isStack(); if (isStack()) $('slN').textContent = `${view.slice + 1} / ${livePub().images.length}`; }
+
+  { // pointer work on the live picture
+    const el = $('liveHost'); let d = null;
+    el.addEventListener('pointerdown', e => {
+      if (e.button) return; e.preventDefault(); el.setPointerCapture(e.pointerId);
+      const p = stage.point(e); d = { p, v: { ...view }, moved: false, i: e.target.dataset && e.target.dataset.i };
+      if (tool === 'pen') setInk([...strokes, [[(p[0] - view.x) / view.z, (p[1] - view.y) / view.z]]]);
+    });
+    el.addEventListener('pointermove', e => {
+      const p = stage.point(e);
+      if (tool === 'laser') return setLaser(p);
+      if (!d) return;
+      if (tool === 'pen') { strokes[strokes.length - 1].push([(p[0] - view.x) / view.z, (p[1] - view.y) / view.z]); return setInk(strokes); }
+      if (Math.hypot(p[0] - d.p[0], p[1] - d.p[1]) > 12) d.moved = true;
+      if (d.moved && view.z > 1) setView({ ...view, x: d.v.x + p[0] - d.p[0], y: d.v.y + p[1] - d.p[1] });
+    });
+    el.addEventListener('pointerup', () => {
+      if (d && tool === 'hand' && !d.moved && !isStack()) {
+        if (view.focus != null) { setInk([]); setView(freshView()); }
+        else if (d.i != null && view.z === 1) { setInk([]); setView({ ...freshView(), focus: +d.i }); }
+      }
+      d = null;
+    });
+    el.addEventListener('pointercancel', () => d = null);
+    el.addEventListener('pointerleave', () => { if (tool === 'laser') setLaser(null); });
+    el.addEventListener('wheel', e => { e.preventDefault(); if (isStack() && !e.ctrlKey) slice(Math.sign(e.deltaY)); else zoomAt(e.deltaY < 0 ? 1.18 : 1 / 1.18, stage.point(e)); }, { passive: false });
+  }
+  const resetView = () => { setInk([]); setView({ ...freshView(), slice: view.slice }); };
+  $('zoomIn').onclick = () => zoomAt(1.4); $('zoomOut').onclick = () => zoomAt(1 / 1.4); $('viewReset').onclick = resetView;
+  $('slPrev').onclick = () => slice(-1); $('slNext').onclick = () => slice(1);
+  $('backB').onclick = back; $('blankB').onclick = toggleBlank;
+  $('quick').onsubmit = e => { e.preventDefault(); const t = $('quickT').value.trim(); if (t) { go({ kind: 'text', text: t }); $('quickT').value = ''; $('quickT').blur(); } };
+  CANNED.forEach(t => $('canned').append(h('button', { className: 'mini', onclick: () => go({ kind: 'text', text: t }) }, t)));
+
+  /* keyboard */
+  function key(k) {
+    if (mode !== 'present') return false;
+    const l = ordered(cur());
+    if (/^[1-9]$/.test(k)) { if (l[k - 1]) showEx(l[k - 1]); }
+    else if (k === 'ArrowRight' || k === 'PageDown' || k === ' ') step(1);
+    else if (k === 'ArrowLeft' || k === 'PageUp') step(-1);
+    else if (k === 'ArrowUp') slice(-1); else if (k === 'ArrowDown') slice(1);
+    else if (k === 'Backspace') back();
+    else if (k === 'b' || k === 'B' || k === '.') toggleBlank();
+    else if (k === 'l' || k === 'L') setTool(tool === 'laser' ? 'hand' : 'laser');
+    else if (k === 'p' || k === 'P') setTool(tool === 'pen' ? 'hand' : 'pen');
+    else if (k === 'Escape') { resetView(); setTool('hand'); }
+    else if (k === '/') { $('search').focus(); $('search').select(); }
+    else return false;
+    return true;
+  }
+  addEventListener('keydown', e => {
+    if (e.ctrlKey || e.altKey || e.metaKey || document.querySelector('dialog[open]') || /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    if (e.key === ' ' && /^(BUTTON|SUMMARY)$/.test(e.target.tagName)) return;
+    if (key(e.key)) e.preventDefault();
+  });
+
+  /* timer */
+  const elapsed = (s = cs()) => s.elapsed + (s.since ? (Date.now() - s.since) / 1000 : 0);
+  const pause = () => { const s = caseId && cs(); if (s && s.since) { s.elapsed = elapsed(s); s.since = null; } };
+  function tick() {
+    connUi(); const c = cur(); if (!c) { $('timer').textContent = '0:00'; return; }
+    const s = cs(), left = (c.minutes || 0) * 60 - elapsed(s);
+    $('timer').textContent = c.minutes ? fmt(Math.ceil(left)) : fmt(elapsed(s));
+    $('timer').className = (c.minutes && left <= 0 ? 'over' : c.minutes && left <= 120 ? 'low' : '') + (s.since ? '' : ' paused');
+  }
+  setInterval(tick, 250);
+  $('timer').onclick = () => { if (!cur()) return; const s = cs(); s.since ? pause() : s.since = Date.now(); saveSes(); tick(); };
+  $('timerReset').onclick = () => { if (!cur()) return; const s = cs(); s.elapsed = 0; s.since = null; saveSes(); tick(); };
+
+  /* present view */
+  const thumb = (x, cls) => x.images[0] ? h('img', { src: x.images[0].src, alt: '' }) : h('div', { className: cls }, cls === 'tx' ? (x.title ? x.title + '\n' : '') + x.text : '');
+  function openCase(id) {
+    pause(); caseId = id; live = { kind: 'idle' }; hist = []; blank = false; view = freshView(); strokes = []; $('search').value = '';
+    push(); saveSes(); drawPresent();
+  }
+  $('casePick').onchange = e => { openCase(e.target.value); e.target.blur(); };
+  function matches(x, q) { const words = (x.label + ' ' + x.category + ' ' + x.title).toLowerCase().split(/[^a-z0-9]+/); return q.toLowerCase().split(/\s+/).filter(Boolean).every(t => words.some(w => w.startsWith(t))); }
+  function drawTiles() {
+    const c = cur(), box = $('tiles'); box.replaceChildren(); if (!c) return box.append(h('p', { className: 'dim' }, 'No cases yet. Click Edit cases to add one.'));
+    const l = ordered(c), q = $('search').value, s = cs(), xs = l.filter(x => matches(x, q)), any = xs.length;
+    box.append(h('div', { className: 'tg' }, xs.map(x => {
+      const n = l.indexOf(x) + 1;
+      return h('div', { className: 'tile' + (s.seen[x.id] ? ' seen' : '') + (live.kind === 'ex' && live.id === x.id ? ' live' : '') },
+        h('button', { className: 'go', title: x.label, onclick: () => showEx(x), oncontextmenu: e => { e.preventDefault(); peek(x); } }, thumb(x, 'tx'), h('div', { className: 'nm' }, h('span', { className: 'cat' }, (n < 10 ? n + '  ' : '') + x.category), x.label || x.title || 'Untitled')),
+        h('button', { className: 'peek', title: 'Look at this privately', onclick: () => peek(x) }, 'Peek'));
+    })));
+    if (!any) box.append(h('p', { className: 'dim' }, q ? 'Nothing matches. Clear the search, or use a quick answer such as “Not available”.' : 'This case has no exhibits yet.'));
+  }
+  $('search').oninput = drawTiles;
+  $('search').onkeydown = e => {
+    if (e.key === 'Enter') { const x = ordered(cur()).find(x => matches(x, e.target.value)); if (x && e.target.value.trim()) { e.target.value = ''; e.target.blur(); showEx(x); drawTiles(); } }
+    if (e.key === 'Escape') { e.target.value = ''; e.target.blur(); drawTiles(); }
+  };
+  function drawLive() {
+    drawTiles(); drawSlice();
+    $('backB').disabled = !hist.length; $('blankB').classList.toggle('on', blank);
+    $('liveHost').classList.toggle('live', live.kind !== 'idle' && !blank);
+    const x = live.kind === 'ex' && cur() && cur().exhibits.find(e => e.id === live.id);
+    $('notes').textContent = x ? x.notes || 'No notes for this exhibit.' : live.kind === 'text' ? 'Quick text is on screen. Press Back to return to the last exhibit.' : 'Residents see an empty slide. Click an exhibit to start the case.';
+    $('notes').classList.toggle('dim', !(x && x.notes));
+  }
+  function drawQs() {
+    const c = cur(), box = $('qs'); box.replaceChildren(); if (!c) return;
+    const s = cs(); $('qHead').textContent = `Questions (${c.questions.filter(q => s.marks[q.id]).length} of ${c.questions.length} scored)`;
+    c.questions.forEach(q => box.append(h('div', { className: 'q' },
+      h('div', { className: 'pre' }, q.critical && h('span', { className: 'crit' }, 'Critical: '), q.q), q.a && h('div', { className: 'a pre' }, q.a),
+      h('div', { className: 'row marks' }, [['hit', 'Got it'], ['partial', 'Partial'], ['miss', 'Missed']].map(([k, t]) =>
+        h('button', { className: `m-${k}` + (s.marks[q.id] === k ? ' on' : ''), onclick: () => { if (s.marks[q.id] === k) delete s.marks[q.id]; else s.marks[q.id] = k; saveSes(); drawQs(); } }, t))))));
+  }
+  function drawPresent() {
+    const c = cur();
+    $('casePick').replaceChildren(...cases.map(x => h('option', { value: x.id, selected: x.id === caseId }, x.name || 'Untitled case')));
+    $('resident').value = ses.resident; $('comment').value = c ? cs().comment : ''; $('comment').disabled = !c;
+    $('caseNotes').textContent = c ? c.notes || 'None.' : '';
+    drawLive(); drawQs(); tick();
+  }
+  $('resident').oninput = e => { ses.resident = e.target.value; saveSes(); };
+  $('comment').oninput = e => { cs().comment = e.target.value; saveSes(); };
+  function peek(x) {
+    $('peekT').textContent = 'Only you can see this: ' + (x.label || x.title); $('peekN').textContent = x.notes;
+    $('peekShow').onclick = () => { $('peekD').close(); showEx(x); };
+    $('peekD').showModal(); peekStage.show(publicOf(x), freshView(), [], dark);
+  }
+
+  /* debrief */
+  function report() {
+    const out = [`Oral boards debrief${ses.resident ? ': ' + ses.resident : ''}`, new Date().toLocaleDateString()];
+    for (const c of cases) {
+      const s = ses.cases[c.id]; if (!s || !(s.events.length || Object.keys(s.marks).length || s.comment)) continue;
+      const by = k => c.questions.filter(q => s.marks[q.id] === k), line = q => '  - ' + (q.critical ? '[CRITICAL] ' : '') + q.q + (q.a ? '\n      Expected: ' + q.a.replace(/\n/g, '\n      ') : '');
+      out.push('', '='.repeat(50), c.name, `Time used: ${fmt(elapsed(s))}${c.minutes ? ' of ' + fmt(c.minutes * 60) : ''}`,
+        `Got it: ${by('hit').length}   Partial: ${by('partial').length}   Missed: ${by('miss').length}   Not scored: ${c.questions.filter(q => !s.marks[q.id]).length}`);
+      for (const [k, t] of [['miss', 'Missed'], ['partial', 'Partial'], ['hit', 'Got it']]) if (by(k).length) out.push('', t + ':', ...by(k).map(line));
+      if (s.comment) out.push('', 'Comments:', s.comment);
+      if (s.events.length) out.push('', 'What was shown, in order:', ...s.events.map(e => `  ${fmt(e.t).padStart(6)}  ${e.what}`));
+    }
+    if (out.length === 2) out.push('', 'Nothing recorded yet.');
+    return out.join('\n');
+  }
+  $('debriefB').onclick = () => { pause(); saveSes(); $('debT').value = report(); $('debD').showModal(); };
+  $('debCopy').onclick = () => { $('debT').select(); toast(document.execCommand('copy') ? 'Copied' : 'Could not copy. Press Ctrl+C.'); };
+  $('debSave').onclick = () => download([$('debT').value], `debrief ${ses.resident || ''} ${stamp()}.txt`, 'text/plain');
+  $('debNew').onclick = () => { if (!confirm('Clear the scores, comments and timers for every case and start fresh?')) return; ses = { resident: '', cases: {} }; $('debD').close(); caseId = caseId && cur() ? caseId : null; openCase(caseId); };
+  document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
+  $('helpB').onclick = () => $('helpD').showModal();
+  const themeUi = () => $('themeB').textContent = dark ? 'Black slides' : 'White slides';
+  $('themeB').onclick = () => { dark = !dark; ls.set('dark', dark ? '1' : '0'); themeUi(); send({ type: 'show', pub: livePub(), view, strokes, dark, blank }); stage.show(livePub(), { ...view }, strokes, dark); edPreview(); };
+
+  /* files */
+  const stamp = () => { const d = new Date(); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, '0')).join('-'); };
+  function download(parts, name, type) {
+    const u = URL.createObjectURL(new Blob(parts, { type })), a = h('a', { href: u, download: name.replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ') });
+    document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
+  }
+  function saveFile(list, name) { // one string per case, so a big library doesn't hit the browser's string limit
+    download(['{"format":"oral-boards","version":1,"cases":[', ...list.flatMap((c, i) => i ? [',', JSON.stringify(c)] : [JSON.stringify(c)]), ']}'], name, 'application/json');
+  }
+  $('saveAll').onclick = () => { if (!cases.length) return toast('There are no cases to save.'); saveFile(cases, `oral boards cases ${stamp()}.json`); setDirty(false); toast('Case file sent to your Downloads folder. Move it somewhere safe.'); };
+  const pick = (accept, multiple) => new Promise(res => { const p = $('picker'); p.accept = accept; p.multiple = multiple; p.value = ''; p.onchange = () => res([...p.files]); p.click(); });
+  const str = v => typeof v === 'string' ? v : '';
+  function clean(c) { // accept only the shape we know from a file
+    return { id: str(c.id) || uid(), name: str(c.name), notes: str(c.notes), minutes: Math.max(0, +c.minutes || 0),
+      questions: (c.questions || []).map(q => ({ id: str(q.id) || uid(), q: str(q.q), a: str(q.a), critical: !!q.critical })),
+      exhibits: (c.exhibits || []).map(x => ({ id: str(x.id) || uid(), label: str(x.label), category: CATS.includes(x.category) ? x.category : 'Other', title: str(x.title), text: str(x.text), notes: str(x.notes), layout: x.layout === 'stack' ? 'stack' : 'grid',
+        images: (x.images || []).filter(i => /^data:image\//.test(i.src)).map(i => ({ src: i.src, caption: str(i.caption) })) })) };
+  }
+  async function openCaseFile(f) {
+    let data; try { data = JSON.parse(await f.text()); } catch (e) { return toast(`${f.name} could not be read as a case file.`); }
+    if (!data || data.format !== 'oral-boards' || !Array.isArray(data.cases)) return toast(`${f.name} is not an Oral Boards case file.`);
+    const list = data.cases.map(clean), dup = list.filter(c => cases.some(k => k.id === c.id));
+    const replace = dup.length && confirm(`${dup.length} of these cases are already on this computer.\n\nOK: replace them with the version in the file.\nCancel: keep both.`);
+    const wasDirty = dirty;
+    for (const c of list) {
+      const i = cases.findIndex(k => k.id === c.id);
+      if (i >= 0 && replace) cases[i] = c; else { if (i >= 0) { c.id = uid(); c.name += ' (from file)'; } cases.push(c); }
+      touch(c, true);
+    }
+    if (!wasDirty) setDirty(false);
+    if (list[0]) { openCase(list[0].id); exId = null; } drawEdit(); toast(`Opened ${list.length} case${list.length === 1 ? '' : 's'}.`);
+  }
+
+  /* pictures: always redrawn, which strips camera/location metadata and any cropped-off area */
+  async function toPicture(blob, crop) {
+    const u = URL.createObjectURL(blob), m = new Image(); m.src = u;
+    try {
+      await m.decode();
+      const iw = m.naturalWidth || 1600, ih = m.naturalHeight || 1200, k = crop || { l: 0, t: 0, r: 0, b: 0 };
+      const sx = iw * k.l, sy = ih * k.t, sw = Math.max(1, iw * (1 - k.l - k.r)), sh = Math.max(1, ih * (1 - k.t - k.b)), s = Math.min(1, 3000 / Math.max(sw, sh));
+      const c = h('canvas', { width: Math.max(1, Math.round(sw * s)), height: Math.max(1, Math.round(sh * s)) });
+      c.getContext('2d').drawImage(m, sx, sy, sw, sh, 0, 0, c.width, c.height);
+      return { src: encode(c, blob.type !== 'image/jpeg'), caption: '' };
+    } finally { URL.revokeObjectURL(u); }
+  }
+  function encode(c, png) {
+    if (png) { const p = c.toDataURL('image/png'); if (p.length < 2.5e6) return p; }
+    const o = h('canvas', { width: c.width, height: c.height }), g = o.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, o.width, o.height); g.drawImage(c, 0, 0);
+    return o.toDataURL('image/jpeg', .92);
+  }
+  async function pictures(files) {
+    const ok = [], bad = [];
+    for (const f of [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }))) { try { ok.push({ ...(await toPicture(f)), name: f.name.replace(/\.[^.]+$/, '') }); } catch (e) { bad.push(f.name); } }
+    if (bad.length) toast(`Could not read: ${bad.join(', ')}. Use JPG or PNG (DICOM and TIFF need to be exported first).`, 9000);
+    return ok;
+  }
+  const newEx = o => ({ id: uid(), label: '', category: 'Other', title: '', text: '', notes: '', layout: 'grid', images: [], ...o });
+  const newCase = o => ({ id: uid(), name: 'New case', notes: '', minutes: 12, questions: [], exhibits: [], ...o });
+  function guess(t) {
+    const r = [['Imaging', /\b(pano\w*|opg|cb?ct|ct|cta|mri|x-?ray|radiograph\w*|imaging|films?|ceph\w*|periapical|scan|axial|coronal|sagittal)\b/i], ['Pathology', /\b(histo\w*|patholog\w*|biops\w*|h&e|microscop\w*)\b/i], ['Labs', /\b(labs?|cbc|bmp|cmp|inr|a1c|laborator\w*)\b/i],
+      ['Complications', /\b(complication\w*|post-?op\w*|pod)\b/i], ['Exam & photos', /\b(exam\w*|clinical|photos?|intra-?oral|extra-?oral|vitals?)\b/i], ['Treatment', /\b(treatment|surgery|plan|operat\w*|reconstruct\w*)\b/i], ['History', /\b(history|hpi|pmh|psh|medications?|allerg\w*|chief complaint)\b/i]];
+    return (r.find(x => x[1].test(t)) || ['Other'])[0];
+  }
+
+  /* PowerPoint import: a .pptx is a zip of XML, read here with built-in browser features */
+  async function unzip(file) {
+    const buf = await file.arrayBuffer(), v = new DataView(buf); let e = buf.byteLength - 22;
+    while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+    if (e < 0) throw Error('This is not a readable .pptx. If it is password protected or an older .ppt, open it in PowerPoint and save it as an unprotected .pptx.');
+    const files = {}; let p = v.getUint32(e + 16, true);
+    for (let n = v.getUint16(e + 10, true); n--;) {
+      const nl = v.getUint16(p + 28, true), name = new TextDecoder().decode(new Uint8Array(buf, p + 46, nl));
+      files[name] = { m: v.getUint16(p + 10, true), size: v.getUint32(p + 20, true), at: v.getUint32(p + 42, true) };
+      p += 46 + nl + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+    }
+    const blob = async (name, type) => {
+      const f = files[name]; if (!f) return null;
+      const s = f.at + 30 + v.getUint16(f.at + 26, true) + v.getUint16(f.at + 28, true), raw = new Blob([new Uint8Array(buf, s, f.size)], { type });
+      if (!f.m) return raw;
+      return new Blob([await new Response(raw.stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()], { type });
+    };
+    return { blob, xml: async n => { const b = await blob(n); return b && new DOMParser().parseFromString(await b.text(), 'application/xml'); } };
+  }
+  async function importPptx(file) {
+    if (typeof DecompressionStream === 'undefined') throw Error('This browser is too old to import PowerPoint. Use a current Edge or Chrome.');
+    const zip = await unzip(file), els = (n, t) => n ? [...n.getElementsByTagNameNS('*', t)] : [];
+    const NSR = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+    const rels = async path => {
+      const i = path.lastIndexOf('/'), d = await zip.xml(path.slice(0, i) + '/_rels' + path.slice(i) + '.rels'), out = {};
+      els(d, 'Relationship').forEach(r => { if (r.getAttribute('TargetMode') !== 'External') out[r.getAttribute('Id')] = { type: r.getAttribute('Type').split('/').pop(), path: new URL(r.getAttribute('Target'), 'http://x/' + path).pathname.slice(1) }; });
+      return out;
+    };
+    const paras = n => els(n, 'p').map(p => { const lv = +(els(p, 'pPr')[0]?.getAttribute('lvl') || 0); const t = [...p.getElementsByTagNameNS('*', '*')].map(q => q.localName === 't' ? q.textContent : q.localName === 'br' ? '\n' : '').join(''); return t.trim() ? '    '.repeat(lv) + t : ''; }).join('\n').trim();
+    const pres = await zip.xml('ppt/presentation.xml'); if (!pres) throw Error('No slides were found in that file.');
+    const pr = await rels('ppt/presentation.xml'), c = newCase({ name: file.name.replace(/\.pptx$/i, '') }); let skipped = 0, n = 0;
+    for (const s of els(pres, 'sldId')) {
+      const path = pr[s.getAttributeNS(NSR, 'id')]?.path, d = path && await zip.xml(path); if (!d) continue;
+      n++; toast(`Reading slide ${n}…`, 60000);
+      const r = await rels(path), x = newEx({}), text = [];
+      els(d, 'Fallback').forEach(f => f.remove());
+      for (const sp of els(d, 'sp')) {
+        const ph = els(sp, 'ph')[0]?.getAttribute('type'), body = els(sp, 'txBody')[0]; if (!body || ['ftr', 'sldNum', 'dt'].includes(ph)) continue;
+        const t = paras(body); if (!t) continue;
+        if ((ph === 'title' || ph === 'ctrTitle') && !x.title) x.title = t.replace(/\s+/g, ' '); else text.push(t);
+      }
+      for (const tb of els(d, 'tbl')) text.push(els(tb, 'tr').map(tr => els(tr, 'tc').map(tc => paras(tc).replace(/\n/g, ' ')).filter(Boolean).join('   ')).join('\n'));
+      x.text = text.join('\n\n');
+      for (const b of els(els(d, 'spTree')[0], 'blip')) {
+        const im = r[b.getAttributeNS(NSR, 'embed')]; if (!im) continue;
+        const sr = els(b.parentNode, 'srcRect')[0], a = k => Math.max(0, +(sr?.getAttribute(k) || 0) / 100000), ext = im.path.split('.').pop().toLowerCase();
+        try { x.images.push(await toPicture(await zip.blob(im.path, 'image/' + (ext === 'jpg' ? 'jpeg' : ext === 'svg' ? 'svg+xml' : ext)), { l: a('l'), t: a('t'), r: a('r'), b: a('b') })); } catch (e) { skipped++; }
+      }
+      skipped += els(d, 'graphicFrame').filter(g => !els(g, 'tbl').length).length;
+      const np = Object.values(r).find(q => q.type === 'notesSlide'), nd = np && await zip.xml(np.path);
+      x.notes = els(nd, 'sp').filter(q => els(q, 'ph')[0]?.getAttribute('type') === 'body').map(q => paras(els(q, 'txBody')[0])).join('\n').trim();
+      x.label = x.title || x.text.split('\n')[0].trim().slice(0, 50) || `Slide ${n}`;
+      x.category = n === 1 ? 'Opening' : guess(x.title) !== 'Other' ? guess(x.title) : guess(x.text);
+      c.exhibits.push(x);
+    }
+    if (!n) throw Error('No slides were found in that file.');
+    cases.push(c); touch(c, true); exId = c.exhibits[0].id; openCase(c.id); setMode('edit');
+    toast(`Imported ${n} slides. Check every picture for patient names: boxes drawn over a picture in PowerPoint do not carry over.` + (skipped ? ` ${skipped} item(s) such as charts or unusual picture formats were skipped.` : ''), 15000);
+  }
+  async function takeFiles(files, target) {
+    const imgs = []; let other = false;
+    for (const f of files) {
+      if (/\.pptx$/i.test(f.name)) { other = true; try { await importPptx(f); } catch (e) { toast(e.message || 'That PowerPoint could not be read.', 9000); } }
+      else if (/\.json$/i.test(f.name)) { other = true; await openCaseFile(f); }
+      else imgs.push(f);
+    }
+    if (!imgs.length || other) return;
+    const c = cur(); if (!c || mode !== 'edit') return toast('Open Edit cases and pick a case first, then add pictures.');
+    const ps = await pictures(imgs); if (!ps.length) return;
+    if (target) target.images.push(...ps.map(p => ({ src: p.src, caption: '' })));
+    else { const xs = ps.map(p => newEx({ label: p.name, category: guess(p.name) === 'Other' ? 'Imaging' : guess(p.name), images: [{ src: p.src, caption: '' }] })); c.exhibits.push(...xs); exId = xs[0].id; }
+    touch(c); drawEdit();
+  }
+  addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
+  addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
+  addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('dragging'); const f = [...e.dataTransfer.files]; if (f.length) takeFiles(f, e.target.closest && e.target.closest('#exEd') ? curEx() : null); });
+  addEventListener('paste', e => {
+    if (mode !== 'edit' || document.querySelector('dialog[open]')) return;
+    const typing = /^(INPUT|TEXTAREA)$/.test(e.target.tagName), f = [...e.clipboardData.files].filter(f => f.type.startsWith('image/'));
+    if (!f.length || (typing && e.clipboardData.getData('text'))) return;
+    e.preventDefault(); takeFiles(f, curEx());
+  });
+  $('impPpt').onclick = async () => takeFiles(await pick('.pptx', true));
+  $('openFile').onclick = async () => takeFiles(await pick('.json', true));
+
+  /* editor */
+  const curEx = () => cur() && cur().exhibits.find(x => x.id === exId);
+  let pvT; const edPreview = () => { clearTimeout(pvT); pvT = setTimeout(() => { const x = curEx(); if (x && edStage) edStage.show(publicOf(x), freshView(), [], dark); }, 120); };
+  const field = (label, o, k, props, after) => h('label', {}, label, h(props && props.rows ? 'textarea' : 'input', { value: o[k], ...props, oninput: e => { o[k] = props && props.type === 'number' ? Math.max(0, +e.target.value || 0) : e.target.value; touch(cur()); after && after(); } }));
+  function move(a, i, d) { const j = i + d; if (j < 0 || j >= a.length) return; [a[i], a[j]] = [a[j], a[i]]; }
+  function drawCaseList() {
+    $('caseList').replaceChildren(...cases.map(c => h('div', { className: 'item' + (c.id === caseId ? ' sel' : ''), tabIndex: 0, role: 'button', onclick: () => { if (c.id !== caseId) { openCase(c.id); exId = null; drawEdit(); } }, onkeydown: e => { if (e.key === 'Enter') e.currentTarget.click(); } }, h('span', { className: 'grow' }, c.name || 'Untitled case'))));
+  }
+  function drawExList() {
+    const c = cur(), box = $('exList'); if (!box) return;
+    box.replaceChildren(...c.exhibits.map((x, i) => h('div', { className: 'item' + (x.id === exId ? ' sel' : ''), tabIndex: 0, role: 'button', onclick: () => { exId = x.id; drawExList(); drawEx(); }, onkeydown: e => { if (e.key === 'Enter' && e.target === e.currentTarget) e.currentTarget.click(); } },
+      thumb(x, 'ph'), h('div', { className: 'grow' }, x.label || x.title || 'Untitled', h('div', { className: 'dim', style: 'font-size:12px' }, x.category)),
+      [[-1, '↑', 'Move up'], [1, '↓', 'Move down']].map(([d, t, l]) => h('button', { 'aria-label': l, onclick: e => { e.stopPropagation(); move(c.exhibits, i, d); touch(c); drawExList(); } }, t)))));
+  }
+  function drawQEd() {
+    const c = cur(), box = $('qEd');
+    box.replaceChildren(...c.questions.map((q, i) => h('div', { className: 'qed' },
+      h('textarea', { value: q.q, placeholder: 'Question', oninput: e => { q.q = e.target.value; touch(c); } }), h('textarea', { value: q.a, placeholder: 'Expected answer', oninput: e => { q.a = e.target.value; touch(c); } }),
+      h('div', {}, h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: q.critical, onchange: e => { q.critical = e.target.checked; touch(c); } }), 'Critical'),
+        h('button', { className: 'mini', 'aria-label': 'Move up', onclick: () => { move(c.questions, i, -1); touch(c); drawQEd(); } }, '↑'), h('button', { className: 'mini', 'aria-label': 'Move down', onclick: () => { move(c.questions, i, 1); touch(c); drawQEd(); } }, '↓'),
+        h('button', { className: 'mini danger', 'aria-label': 'Delete question', onclick: () => { if ((q.q || q.a) && !confirm('Delete this question?')) return; c.questions.splice(i, 1); touch(c); drawQEd(); } }, '✕')))));
+  }
+  function drawEdit() {
+    drawCaseList(); setDirty(dirty);
+    const c = cur(), box = $('caseEd');
+    if (!c) { box.replaceChildren(h('p', { className: 'dim' }, 'Make a new case, import a PowerPoint, or open a case file.')); $('exEd').replaceChildren(); return; }
+    const list = h('div', { id: 'exList' }), qed = h('div', { id: 'qEd' });
+    box.replaceChildren(
+      h('div', { className: 'row', style: 'align-items:end' }, h('div', { className: 'grow' }, field('Case name (residents never see this)', c, 'name', {}, drawCaseList)), h('div', { style: 'width:80px' }, field('Minutes', c, 'minutes', { type: 'number', min: 0 }))),
+      field('Case notes: diagnosis, teaching points, how to run it (private)', c, 'notes', { rows: 4 }),
+      h('h2', { style: 'margin-top:8px' }, 'Exhibits: anything a resident could ask for'), list,
+      h('div', { className: 'row' }, h('button', { className: 'primary', onclick: () => { const x = newEx({ label: 'New exhibit', category: c.exhibits.length ? 'Other' : 'Opening' }); c.exhibits.push(x); exId = x.id; touch(c); drawExList(); drawEx(); } }, 'Add exhibit'),
+        h('button', { onclick: async () => takeFiles(await pick('image/*', true), null) }, 'Add pictures, one exhibit each…')),
+      h('div', { className: 'drop' }, 'Or drop pictures here'),
+      h('h2', { style: 'margin-top:8px' }, 'Questions and expected answers (private)'), qed,
+      h('div', {}, h('button', { onclick: () => { c.questions.push({ id: uid(), q: '', a: '', critical: false }); touch(c); drawQEd(); $('qEd').lastChild.querySelector('textarea').focus(); } }, 'Add question')),
+      h('hr'),
+      h('div', { className: 'row' }, h('button', { onclick: () => saveFile([c], (c.name || 'case') + '.json') }, 'Save this case to its own file'),
+        h('button', { className: 'danger', onclick: () => { if (!confirm(`Delete “${c.name}” from this computer?`)) return; clearTimeout(timers[c.id]); delete timers[c.id]; cases = cases.filter(k => k !== c); delete ses.cases[c.id]; dbDo(s => s.delete(c.id)).catch(storeFail); caseId = null; exId = null; openCase(cases[0] ? cases[0].id : null); drawEdit(); } }, 'Delete case')));
+    drawExList(); drawQEd(); drawEx();
+  }
+  function drawEx() {
+    const c = cur(), x = curEx(), box = $('exEd');
+    if (!x) { edStage = null; return box.replaceChildren(h('p', { className: 'dim' }, c && c.exhibits.length ? 'Pick an exhibit to edit it.' : 'Add an exhibit to start building the case.')); }
+    const pv = h('div', { className: 'preview' }), re = () => { touch(c); drawExList(); drawEx(); }, i = c.exhibits.indexOf(x);
+    const cat = h('select', { onchange: e => { x.category = e.target.value; touch(c); drawExList(); } }, CATS.map(k => h('option', { selected: k === x.category }, k)));
+    box.replaceChildren(pv,
+      h('div', { className: 'row' }, h('div', { className: 'grow' }, field('Button name (private)', x, 'label', {}, drawExList)), h('label', {}, 'Group', cat)),
+      field('Slide title (residents see this, optional)', x, 'title', {}, edPreview),
+      field('Slide text (residents see this, optional)', x, 'text', { rows: 5 }, edPreview),
+      field('Your notes: what they should notice, what to ask (private)', x, 'notes', { rows: 4 }),
+      h('div', { className: 'row' }, h('h2', { className: 'grow' }, 'Pictures'), x.images.length > 1 && h('label', { className: 'check' }, h('input', { type: 'checkbox', checked: x.layout === 'stack', onchange: e => { x.layout = e.target.checked ? 'stack' : 'grid'; touch(c); edPreview(); } }), 'Scroll through as a stack (CT slices)')),
+      h('div', {}, x.images.map((m, j) => h('div', { className: 'pic' }, h('img', { src: m.src, alt: '' }), h('input', { className: 'grow', value: m.caption, placeholder: 'Caption residents see (optional)', oninput: e => { m.caption = e.target.value; touch(c); edPreview(); } }),
+        h('button', { className: 'mini', 'aria-label': 'Move up', onclick: () => { move(x.images, j, -1); re(); } }, '↑'), h('button', { className: 'mini', onclick: () => redact(m, re) }, 'Hide/crop'), h('button', { className: 'mini danger', 'aria-label': 'Remove picture', onclick: () => { if (confirm('Remove this picture?')) { x.images.splice(j, 1); re(); } } }, '✕')))),
+      h('div', { className: 'row' }, h('button', { onclick: async () => takeFiles(await pick('image/*', true), x) }, 'Add pictures…'), h('span', { className: 'dim' }, 'or drop them here, or paste with Ctrl+V')),
+      h('div', { className: 'dim' }, 'Check radiographs for a burned-in name, MRN or date. Hide/crop removes it for good.'), h('hr'),
+      h('div', { className: 'row' },
+        h('button', { onclick: () => { const d = JSON.parse(JSON.stringify(x)); d.id = uid(); d.label += ' (copy)'; c.exhibits.splice(i + 1, 0, d); exId = d.id; re(); } }, 'Duplicate'),
+        i > 0 && h('button', { title: 'Moves this exhibit and everything below it into a new case', onclick: () => { const n = newCase({ name: x.title || x.label || 'New case', minutes: c.minutes, exhibits: c.exhibits.splice(i) }); cases.splice(cases.indexOf(c) + 1, 0, n); touch(c, true); touch(n, true); openCase(n.id); drawEdit(); } }, 'Start a new case from here'),
+        h('button', { className: 'danger', onclick: () => { if (!confirm('Delete this exhibit?')) return; c.exhibits.splice(i, 1); exId = (c.exhibits[i] || c.exhibits[i - 1] || {}).id || null; if (live.id === x.id) openCase(c.id); re(); } }, 'Delete exhibit')));
+    edStage = new Stage(pv); edPreview();
+  }
+  $('newCase').onclick = () => { const c = newCase(); cases.push(c); touch(c); openCase(c.id); exId = null; drawEdit(); const i = $('caseEd').querySelector('input'); i.focus(); i.select(); };
+  $('wipe').onclick = async () => {
+    if (!confirm('Remove every case and all scores from this browser?' + (dirty ? '\n\nYou have changes that are NOT saved to a file. They will be lost.' : ''))) return;
+    Object.values(timers).forEach(clearTimeout); await dbDo(s => s.clear()).catch(storeFail);
+    cases = []; caseId = exId = null; ses = { resident: '', cases: {} }; ls.set('seeded', '1'); setDirty(false); openCase(null); drawEdit(); toast('Removed.');
+  };
+
+  { // hide or crop part of a picture
+    const cv = $('redactC'), g = cv.getContext('2d'); let base, undo, r, done, d;
+    const paint = () => { cv.width = base.width; cv.height = base.height; g.drawImage(base, 0, 0); if (r) { g.lineWidth = Math.max(2, base.width / 400); g.strokeStyle = '#ff3b3b'; g.fillStyle = '#ff3b3b44'; g.fillRect(...r); g.strokeRect(...r); } };
+    const copy = (sx, sy, w, hh) => { const c = h('canvas', { width: w, height: hh }); c.getContext('2d').drawImage(base, sx, sy, w, hh, 0, 0, w, hh); return c; };
+    const at = e => { const b = cv.getBoundingClientRect(); return [clamp((e.clientX - b.left) / b.width, 0, 1) * base.width, clamp((e.clientY - b.top) / b.height, 0, 1) * base.height]; };
+    var redact = async (pic, cb) => {
+      const m = new Image(); m.src = pic.src; await m.decode(); const png = !pic.src.startsWith('data:image/jpeg');
+      base = h('canvas', { width: m.naturalWidth || 1600, height: m.naturalHeight || 1200 }); base.getContext('2d').drawImage(m, 0, 0, base.width, base.height); undo = []; r = null;
+      done = () => { pic.src = encode(base, png); $('redD').close(); cb(); }; paint(); $('redD').showModal();
+    };
+    cv.onpointerdown = e => { cv.setPointerCapture(e.pointerId); d = at(e); r = null; };
+    cv.onpointermove = e => { if (!d) return; const p = at(e); r = [Math.min(d[0], p[0]), Math.min(d[1], p[1]), Math.abs(p[0] - d[0]), Math.abs(p[1] - d[1])].map(Math.round); paint(); };
+    cv.onpointerup = cv.onpointercancel = () => { d = null; if (r && (r[2] < 3 || r[3] < 3)) { r = null; paint(); } };
+    const act = f => () => { if (!r) return toast('Drag a box on the picture first.'); undo.push(copy(0, 0, base.width, base.height)); f(); r = null; paint(); };
+    $('redBlack').onclick = act(() => { const c = base.getContext('2d'); c.fillStyle = '#000'; c.fillRect(...r); });
+    $('redCrop').onclick = act(() => { base = copy(...r); });
+    $('redUndo').onclick = () => { if (undo.length) { base = undo.pop(); r = null; paint(); } };
+    $('redSave').onclick = () => { if (r) return toast('Click Black out or Crop to apply the box first, or click the picture to clear it.'); done(); };
+  }
+
+  function setMode(m) {
+    mode = m; $('present').hidden = m !== 'present'; $('edit').hidden = m !== 'edit'; $('modeP').classList.toggle('on', m === 'present'); $('modeE').classList.toggle('on', m === 'edit');
+    if (m === 'edit') drawEdit(); else { drawPresent(); stage.show(livePub(), { ...view }, strokes, dark); }
+  }
+  $('modeP').onclick = () => setMode('present'); $('modeE').onclick = () => setMode('edit');
+  addEventListener('beforeunload', e => { saveSes(); if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+
+  (async () => {
+    themeUi(); setTool('hand'); connUi();
+    db = await openDb();
+    const stored = await dbDo(s => s.getAll()).catch(() => null);
+    cases = (stored || []).map(clean).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (!cases.length && ls.get('seeded') !== '1') { const c = sampleCase(newCase, newEx, uid); cases = [c]; dbDo(s => s.put(c)).catch(() => {}); ls.set('seeded', '1'); }
+    if (!db) toast('This browser won\'t store cases between visits. Save to a file before you close, and open that file next time.', 10000);
+    caseId = cases.some(c => c.id === ses.caseId) ? ses.caseId : cases[0] ? cases[0].id : null;
+    if (caseId && ses.live && caseId === ses.caseId) live = ses.live;
+    setMode('present'); ready = true;
+  })();
+}
+
+/* ---------- Sample case (fictional, with drawn placeholders instead of real images) ---------- */
+function sampleCase(newCase, newEx, uid) {
+  const svg = (w, hh, body) => ({ caption: '', src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${hh}" viewBox="0 0 ${w} ${hh}"><rect width="100%" height="100%" fill="#0b0b0b"/>${body}<text x="${w - 20}" y="${hh - 18}" fill="#8a8a8a" font-family="Arial" font-size="24" text-anchor="end">Sample drawing, not a real image</text></svg>`) });
+  const teeth = Array.from({ length: 14 }, (_, i) => { const x = 330 + i * 72, y = 300 + 60 * Math.sin(Math.PI * i / 13); return `<rect x="${x}" y="${y - 62}" width="46" height="100" rx="14" fill="#cfcfcf"/><rect x="${x}" y="${y + 46}" width="46" height="${i > 10 ? 62 : 104}" rx="14" fill="#d8d8d8"/>`; }).join('');
+  const pano = svg(1600, 800, `<path d="M150 130 Q170 420 330 560 Q800 760 1270 560 Q1430 420 1450 130 L1330 130 Q1330 330 1240 400 Q800 520 360 400 Q270 330 270 130Z" fill="#8d8d8d"/>${teeth}<g fill="#262626" stroke="#e0e0e0" stroke-width="5"><circle cx="1225" cy="505" r="66"/><circle cx="1310" cy="440" r="58"/><circle cx="1365" cy="345" r="52"/><circle cx="1290" cy="365" r="38"/></g><text x="60" y="80" fill="#ddd" font-size="46" font-family="Arial">R</text>`);
+  const ct = Array.from({ length: 7 }, (_, i) => { const r = 24 + 62 * Math.sin(Math.PI * (i + .5) / 7); return svg(900, 900, `<ellipse cx="450" cy="450" rx="${350 + r / 3}" ry="390" fill="#4a4a4a"/><path d="M190 640 Q210 190 450 180 Q690 190 710 640" fill="none" stroke="#efefef" stroke-width="58" stroke-linecap="round"/><circle cx="450" cy="700" r="80" fill="#dcdcdc"/><ellipse cx="450" cy="545" rx="46" ry="34" fill="#050505"/><ellipse cx="695" cy="500" rx="${r}" ry="${r * 1.4}" fill="#5d5d5d" stroke="#e8e8e8" stroke-width="6" stroke-dasharray="${i > 1 && i < 5 ? '60 26' : 'none'}"/><text x="40" y="70" fill="#ddd" font-size="38" font-family="Arial">R</text>`); });
+  const photo = svg(900, 1000, `<path d="M240 330 Q240 110 450 110 Q660 110 660 330 L666 540 Q735 650 655 760 Q560 880 450 880 Q330 870 270 700Z" fill="#c99b7d"/><ellipse cx="355" cy="400" rx="38" ry="17" fill="#fff"/><ellipse cx="545" cy="400" rx="38" ry="17" fill="#fff"/><circle cx="355" cy="400" r="14"/><circle cx="545" cy="400" r="14"/><path d="M450 420 L425 560 L475 560" fill="none" stroke="#8b5e45" stroke-width="7"/><path d="M370 690 Q450 715 530 690" fill="none" stroke="#934a42" stroke-width="13"/><path d="M620 610 Q700 680 630 780" fill="none" stroke="#8b5e45" stroke-width="6" opacity=".6"/>`);
+  const cell = (cx, cy, R) => { let s = `<circle cx="${cx}" cy="${cy}" r="${R}" fill="#f3d3e4"/>`; const n = Math.round(R / 4.2); for (let i = 0; i < n; i++) { const a = i / n * 6.2832; s += `<ellipse cx="${cx + Math.cos(a) * (R - 26)}" cy="${cy + Math.sin(a) * (R - 26)}" rx="13" ry="6" fill="#55307e" transform="rotate(${a * 57.3} ${cx + Math.cos(a) * (R - 26)} ${cy + Math.sin(a) * (R - 26)})"/>`; } for (let i = 0; i < 16; i++) s += `<circle cx="${cx + Math.cos(i * 2.4) * R * .13 * Math.sqrt(i)}" cy="${cy + Math.sin(i * 2.4) * R * .13 * Math.sqrt(i)}" r="5" fill="#8a62ac"/>`; return s; };
+  const histo = svg(1400, 900, `<rect width="1400" height="900" fill="#e6a9c3"/>${cell(330, 300, 190)}${cell(820, 250, 150)}${cell(1120, 560, 210)}${cell(620, 640, 170)}${cell(210, 710, 110)}`);
+  const q = (q, a, critical) => ({ id: uid(), q, a, critical: !!critical });
+  return newCase({
+    name: 'SAMPLE: Left mandible swelling (ameloblastoma)', minutes: 12,
+    notes: 'Diagnosis: conventional ameloblastoma, left posterior mandible.\n\nFictional case to show how the program works. Edit or delete it.\n\nFlow: history, exam, imaging, biopsy, resection and reconstruction, then flap complication.',
+    questions: [
+      q('How do you want to start?', 'Focused history and exam before imaging. Asks about duration, pain, paresthesia, loose teeth.'),
+      q('Describe the panoramic radiograph.', 'Multilocular radiolucency, left posterior mandible into ramus, well-defined, root resorption.'),
+      q('What is your differential?', 'Ameloblastoma, odontogenic keratocyst, odontogenic myxoma, central giant cell lesion, vascular lesion.'),
+      q('What do you do before definitive treatment?', 'Aspirate to rule out a vascular lesion, then incisional biopsy.', true),
+      q('How do you treat this?', 'Segmental resection with 1 to 2 cm bony margins and an uninvolved anatomic barrier. Not enucleation alone.', true),
+      q('How do you reconstruct it?', 'Reconstruction plate with free fibula flap, or staged iliac crest graft. Justifies the choice.'),
+      q('POD 2: the skin paddle is dusky. What is happening and what do you do?', 'Venous congestion. Urgent return to the OR to explore the anastomosis.', true),
+      q('What follow-up do you recommend?', 'Long-term clinical and imaging surveillance. Recurrence can be late.')],
+    exhibits: [
+      newEx({ label: 'Opening stem', category: 'Opening', title: 'Case', text: 'A 34-year-old man is referred by his general dentist for swelling of the left lower jaw.\n\nIt has been slowly enlarging for 8 months.', notes: 'Stop here. Let the resident drive. Do not offer a history or imaging.' }),
+      newEx({ label: 'Medical history', category: 'History', title: 'History', text: '• PMH: none\n• PSH: appendectomy\n• Medications: none\n• Allergies: penicillin (hives)\n• Social: never smoker, occasional alcohol', notes: 'Only show if asked. See whether the penicillin allergy comes up again when choosing perioperative antibiotics.' }),
+      newEx({ label: 'Face photo', category: 'Exam & photos', images: [photo], notes: 'Left lower face fullness. If asked: V3 intact, CN VII intact, no lymphadenopathy, MIO 42 mm.' }),
+      newEx({ label: 'Panoramic', category: 'Imaging', images: [pano], notes: 'Multilocular radiolucency, left posterior body to ramus, root resorption.\n\nAsk: describe it. Then: differential?' }),
+      newEx({ label: 'CT axial (scroll)', category: 'Imaging', images: ct, layout: 'stack', notes: 'Scroll through the slices. Expansion with cortical perforation in the middle slices.\n\nAsk: how does perforation change your soft tissue margin?' }),
+      newEx({ label: 'CT + pano side by side', category: 'Imaging', images: [pano, ct[3]], notes: 'Click either picture to enlarge it.' }),
+      newEx({ label: 'Labs', category: 'Labs', title: 'Laboratory values', text: 'WBC  7.2\nHgb  14.6\nPlt  245\nINR  1.0\nNa  139     K  4.1\nCr  0.9     Glucose  92\nCalcium  9.4', notes: 'All normal. If they ask why calcium matters: brown tumor of hyperparathyroidism.' }),
+      newEx({ label: 'Histology', category: 'Pathology', images: [histo], notes: 'Follicular pattern. Peripheral palisading columnar cells with reverse polarity, stellate reticulum-like centers.\n\nOnly show if they obtain a biopsy.' }),
+      newEx({ label: 'POD 2 flap', category: 'Complications', title: 'Postoperative day 2', text: 'The nurse calls. The fibula skin paddle is blue and swollen.\n\nCapillary refill is under 1 second.\nPinprick returns dark blood immediately.', notes: 'Venous congestion, not arterial insufficiency. Wants urgent OR exploration. Push on timing.' })]
+  });
+}
+</script>
+</body>
+</html>
