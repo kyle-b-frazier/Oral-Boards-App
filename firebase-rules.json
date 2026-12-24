@@ -1,0 +1,30 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "s": {
+      "$id": {
+        ".read": "data.child('exp').val() > now",
+        ".write": "auth != null && $id.length >= 20 && (data.child('owner').val() === auth.uid || (!data.exists() && newData.child('owner').val() === auth.uid))",
+        ".validate": "newData.hasChildren(['owner', 'exp'])",
+        "owner": { ".validate": "newData.val() === auth.uid" },
+        "exp": { ".validate": "newData.isNumber() && newData.val() <= now + 86400000" },
+        "live": {
+          "state": { ".validate": "newData.isString() && newData.val().length < 1000000" },
+          "laser": { ".validate": "newData.isString() && newData.val().length < 1000" },
+          "$other": { ".validate": false }
+        },
+        "i": {
+          "$img": { ".validate": "newData.isString() && newData.val().length < 9000000" }
+        },
+        "p": {
+          "$viewer": {
+            ".write": "$viewer.length <= 40 && root.child('s').child($id).child('exp').val() > now",
+            ".validate": "newData.val() === now"
+          }
+        },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}

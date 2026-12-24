@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<!-- Blocks every network request: nothing loaded into this page can leave the computer. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<!-- Blocks every network request except to the Firebase service used by online sessions. Nothing is sent unless one is started or joined. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src https://*.firebaseio.com https://*.firebasedatabase.app https://identitytoolkit.googleapis.com https://securetoken.googleapis.com; img-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Case Presentation</title>
 <style>
@@ -56,10 +56,12 @@ h2{font-size:13px;font-weight:600;color:var(--dim);margin:0 0 6px}
 /* Presenter */
 #app{display:grid;grid-template-rows:auto 1fr;height:100%}
 header{display:flex;gap:10px;align-items:center;padding:8px 12px;background:var(--panel);border-bottom:1px solid var(--line)}
-header select{width:auto;max-width:300px;min-width:150px}
-#resident{width:150px}
+header button{white-space:nowrap;flex:none}
+header select{width:auto;max-width:300px;min-width:120px;flex:0 1 auto}
+#resident{width:130px}
 #conn{display:flex;align-items:center;gap:7px;white-space:nowrap}
 #conn i{width:10px;height:10px;border-radius:50%;background:var(--live)} #conn.up i{background:var(--ok)}
+#net{white-space:nowrap} #net.up{border-color:var(--ok)} #net.bad{border-color:var(--warn)}
 #timer{font-size:20px;font-weight:600;font-variant-numeric:tabular-nums;min-width:92px;padding:2px 10px}
 #timer.low{background:var(--warn);color:#111} #timer.over{background:var(--live);color:#fff} #timer.paused{opacity:.65}
 #present{display:grid;grid-template-columns:minmax(290px,1fr) minmax(480px,1.75fr) minmax(290px,1fr);min-height:0}
@@ -128,6 +130,7 @@ kbd{background:var(--raise);border:1px solid var(--line);border-radius:4px;paddi
     <button id="debriefB">Debrief</button>
     <button id="themeB" title="Switch slide background between white and black"></button>
     <button id="helpB" aria-label="Help">?</button>
+    <button id="net">Go online</button>
     <button id="conn"><i></i><span></span></button>
   </header>
 
@@ -188,6 +191,15 @@ kbd{background:var(--raise);border:1px solid var(--line);border-radius:4px;paddi
   <textarea id="debT" readonly style="height:62vh;margin-top:10px;font-family:Consolas,monospace"></textarea></dialog>
 <dialog id="redD"><div class="row"><b class="grow">Drag a box, then black it out or crop to it</b><button id="redBlack">Black out</button><button id="redCrop">Crop</button><button id="redUndo">Undo</button><button id="redSave" class="primary">Save picture</button><button data-close>Cancel</button></div>
   <canvas id="redactC"></canvas><div class="dim">Saving permanently replaces the picture in this case. The hidden area can't be recovered.</div></dialog>
+<dialog id="netD" style="width:min(620px,94vw)"><div class="row"><b class="grow">Online session</b><button data-close>Close</button></div>
+  <div id="netOff"><p>Residents on other computers, tablets or phones open a link and see what you put on screen. Talk to them by phone or video call as usual.</p>
+    <p class="dim">Slides and pictures you show are encrypted, then sent through the internet. Notes, questions, scores and exhibit names are never sent. Use de-identified images only.</p>
+    <button id="netStart" class="primary">Start online session</button></div>
+  <div id="netOn" hidden><p>Send this link to the resident. Anyone who has it can watch until you end the session.</p>
+    <div class="row"><input id="netLink" class="grow" readonly aria-label="Link for residents"><button id="netCopy" class="primary">Copy link</button></div>
+    <p id="netWho"></p><p class="dim">The link stops working when you end the session, or after 12 hours.</p>
+    <button id="netEnd" class="danger">End online session</button></div>
+  <p id="netErr" class="crit" role="alert"></p></dialog>
 <dialog id="helpD"><div class="row"><b class="grow">How to run a session</b><button data-close>Close</button></div>
   <ol>
     <li>Set Windows to <b>Extend</b> your displays (Windows key + P), not Duplicate.</li>
@@ -195,6 +207,7 @@ kbd{background:var(--raise);border:1px solid var(--line);border-radius:4px;paddi
     <li>Pick a case. Click any exhibit to put it on screen. <b>Peek</b> shows it only to you.</li>
     <li>Residents never see exhibit names, notes, questions or the timer.</li>
   </ol>
+  <p><b>Residents on another computer or phone:</b> click <b>Go online</b>, start a session and send them the link.</p>
   <p><kbd>1</kbd>–<kbd>9</kbd> show exhibit &nbsp; <kbd>/</kbd> find, then <kbd>Enter</kbd> &nbsp; <kbd>→</kbd> <kbd>←</kbd> next / previous &nbsp; <kbd>Backspace</kbd> back &nbsp; <kbd>B</kbd> black screen &nbsp; <kbd>L</kbd> laser &nbsp; <kbd>P</kbd> pen &nbsp; <kbd>Esc</kbd> reset view</p>
   <p class="dim">A slide clicker also works. Scroll over a picture to zoom, or to move through slices when the exhibit is a scrollable stack.</p></dialog>
 <div id="toast" role="status" hidden></div>
@@ -304,7 +317,130 @@ class Stage {
 }
 
 const TARGET = location.protocol.startsWith('http') ? location.origin : '*';   // file:// pages have no usable origin
-if (location.hash === '#screen') residentScreen(); else presenter();
+const JOIN = /^#join=([\w-]{20,})\.([\w-]{43})$/;
+
+/* ---------- Online sessions (Firebase Realtime Database over plain web requests) ----------
+   The key that unlocks the slides is made on the presenter's computer and travels only in the part of the
+   link after "#", which browsers never send to a server. Firebase stores scrambled data it cannot read.
+   The two CFG values identify the project. They are not passwords; firebase-rules.json does the protecting. */
+const CFG = { db: '', key: '' };
+const PAGE = location.protocol.startsWith('http') ? location.href.split('#')[0] : 'https://kyle-b-frazier.github.io/Oral-Boards-App/oral-boards.html';
+const AUTH = 'https://identitytoolkit.googleapis.com/v1/accounts:signUp', RENEW = 'https://securetoken.googleapis.com/v1/token';
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const b64 = u => { let s = ''; for (let i = 0; i < u.length; i += 32768) s += String.fromCharCode.apply(null, u.subarray(i, i + 32768)); return btoa(s); };
+const unb64 = s => { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; };
+const rnd = n => b64(crypto.getRandomValues(new Uint8Array(n))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const utf = s => new TextEncoder().encode(s), text = u => new TextDecoder().decode(u);
+const netKey = k => crypto.subtle.importKey('raw', unb64(k.replace(/-/g, '+').replace(/_/g, '/') + '='), 'AES-GCM', false, ['encrypt', 'decrypt']);
+// The slot name is bound to each message, so stored data can't be swapped from one place to another
+async function seal(key, slot, bytes) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const c = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: utf(slot) }, key, bytes));
+  const out = new Uint8Array(12 + c.length); out.set(iv); out.set(c, 12); return b64(out);
+}
+async function unseal(key, slot, s) {
+  const u = unb64(s); return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.subarray(0, 12), additionalData: utf(slot) }, key, u.subarray(12)));
+}
+async function dbReq(path, { method = 'GET', body, token, ...more } = {}) {
+  const q = [token && 'auth=' + encodeURIComponent(token), method !== 'GET' && 'print=silent'].filter(Boolean).join('&');
+  const r = await fetch(`${CFG.db}/s/${path}.json${q ? '?' + q : ''}`, { method, body: body === undefined ? undefined : JSON.stringify(body), cache: 'no-store', signal: more.keepalive ? undefined : AbortSignal.timeout(path.includes('/i/') ? 120000 : 15000), ...more });
+  if (!r.ok) throw Object.assign(new Error('Firebase replied ' + r.status), { status: r.status });
+  return r.status === 204 ? null : r.json();
+}
+
+if (location.hash === '#screen') residentScreen(); else if (location.hash.startsWith('#join')) onlineScreen(); else presenter();
+
+/* ---------- Online resident screen: a passive display on another device ---------- */
+async function onlineScreen() {
+  addEventListener('hashchange', () => location.reload());
+  $('screen').hidden = false;
+  const stage = new Stage($('screen')), rid = rnd(12), pics = new Map();
+  const hint = t => { $('hint').textContent = t || ''; $('hint').hidden = !t; }, note = t => { $('toast').textContent = t || ''; $('toast').hidden = !t; };
+  const WAITING = 'Connected. Waiting for the presenter to show the first slide.\n\nOn a phone, turn it sideways. Click or tap for full screen.';
+  $('hint').style.whiteSpace = 'pre-wrap';
+  const m = location.hash.match(JOIN);
+  if (!m || !CFG.db) return hint('This link is incomplete. Ask the presenter to send it again, and copy all of it.');
+  if (!crypto.subtle) return hint('This browser can\'t open online sessions. Try a current version of Chrome, Edge or Safari.');
+  hint('Connecting…');
+  const id = m[1], key = await netKey(m[2]);
+  let over = false, next = null, busy = false, shown = null, got = false, es = null, beat = 0, polling = false, lastState = null, lastLaser = null, lz = 0;
+
+  function end(t) {
+    if (over) return; over = true; if (es) es.close();
+    stage.show(null); stage.laser(null); stage.blank(false); note(); hint(t);
+    pics.forEach(p => p.then(u => { if (u.startsWith('blob:')) URL.revokeObjectURL(u); }, () => {})); pics.clear();
+  }
+  // 401 means the session was ended, expired or never existed. Anything else is a connection problem.
+  const gone = e => e && (e.status === 401 || e.status === 403) && (end(got ? 'The presenter ended this session. You can close this page.' : 'This session has ended or the link is wrong. Ask the presenter for a new link.'), true);
+
+  async function pic(i) {
+    for (let n = 0; ; n++) {
+      try {
+        const u = await unseal(key, id + '/i/' + i, await dbReq(`${id}/i/${i}`)), cut = u.indexOf(0), type = text(u.subarray(0, cut)), data = u.subarray(cut + 1);
+        return type.startsWith('image/') ? URL.createObjectURL(new Blob([data], { type })) : text(data);
+      } catch (e) { if (over || gone(e) || n >= 4) throw e; await wait(1000 * (n + 1)); }
+    }
+  }
+  const getPic = i => { if (!pics.has(i)) { const p = pic(i); pics.set(i, p); p.catch(() => pics.delete(i)); } return pics.get(i); };
+
+  async function draw() { // always works on the newest state, one at a time
+    if (busy) return; busy = true;
+    while (next && !over) {
+      const raw = next; next = null;
+      try {
+        const st = JSON.parse(text(await unseal(key, id + '/state', raw))), sig = JSON.stringify([st.pub, st.dark]);
+        if (sig !== shown) {
+          const slow = setTimeout(() => note('Loading…'), 600);
+          try {
+            const pub = st.pub && { ...st.pub, images: await Promise.all(st.pub.images.map(async x => ({ src: await getPic(x.id), caption: x.caption }))) };
+            if (over) break;
+            await stage.show(pub, st.view, st.strokes, st.dark); shown = sig;
+          } finally { clearTimeout(slow); note(); }
+        } else { stage.setView(st.view); stage.drawInk(st.strokes); }
+        if (over) break;
+        hint(st.pub ? '' : WAITING); stage.blank(st.blank);
+      } catch (e) {
+        if (over) break;
+        note(e.name === 'OperationError' ? 'This slide could not be unlocked. Ask the presenter to send the link again.' : 'This slide did not load. Trying again…');
+        if (e.name !== 'OperationError') { await wait(2000); next = next || raw; }
+      }
+    }
+    busy = false;
+  }
+  function take(d) {
+    got = true;
+    if (typeof d.state === 'string' && d.state !== lastState) { next = lastState = d.state; draw(); }
+    if (typeof d.laser === 'string' && d.laser !== lastLaser) {
+      lastLaser = d.laser; const n = ++lz;
+      unseal(key, id + '/laser', d.laser).then(u => { if (n === lz && !over) stage.laser(JSON.parse(text(u))); }).catch(() => {});
+    }
+  }
+  async function check() { try { const d = await dbReq(id + '/live'); if (d) take(d); return true; } catch (e) { gone(e); return false; } }
+  function listen() {
+    if (es) es.close(); if (over || polling) return;
+    const mine = es = new EventSource(`${CFG.db}/s/${id}/live.json`); beat = Date.now(); let first = false;
+    const on = e => {
+      beat = Date.now(); first = true; const { path, data } = JSON.parse(e.data);
+      if (path === '/') data ? take(data) : check(); else take({ [path.slice(1)]: data });
+    };
+    es.addEventListener('put', on); es.addEventListener('patch', on);
+    es.addEventListener('keep-alive', () => beat = Date.now()); es.addEventListener('cancel', check);
+    es.onerror = async () => { if (mine !== es || mine.readyState !== EventSource.CLOSED) return; await check(); await wait(2000); if (mine === es) listen(); };
+    // Some hospital networks hold back live streams. If nothing arrives, ask for updates every second instead.
+    setTimeout(async () => { if (first || over || mine !== es) return; if (await check()) { polling = true; es.close(); while (!over) { await wait(1000); await check(); } } }, 8000);
+  }
+  const alive = async () => { try { await dbReq(`${id}/p/${rid}`, { method: 'PUT', body: { '.sv': 'timestamp' } }); if ($('toast').textContent.startsWith('Connection')) note(); } catch (e) { if (!gone(e)) note('Connection lost. Reconnecting…'); } };
+  addEventListener('pagehide', () => { if (!over) dbReq(`${id}/p/${rid}`, { method: 'DELETE', keepalive: true }).catch(() => {}); });
+  addEventListener('online', () => { listen(); alive(); });
+  let lock; const awake = async () => { if (document.visibilityState !== 'visible') return; try { lock = await navigator.wakeLock.request('screen'); } catch (e) {} };
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && !over) { awake(); check(); alive(); } }); awake();
+  addEventListener('click', () => { const d = document.documentElement; if (!document.fullscreenElement && d.requestFullscreen) d.requestFullscreen().catch(() => {}); });
+  let mt; addEventListener('mousemove', () => { document.body.classList.add('mouse'); clearTimeout(mt); mt = setTimeout(() => document.body.classList.remove('mouse'), 1500); });
+  await check(); if (over) return;
+  if (!got) hint('Could not connect. Trying again…');
+  listen(); alive();
+  setInterval(() => { if (over) return; alive(); if (!polling && Date.now() - beat > 45000) listen(); }, 15000);
+}
 
 /* ---------- Resident window: a passive display ---------- */
 function residentScreen() {
@@ -326,7 +462,7 @@ function residentScreen() {
   const tell = m => { try { window.opener && window.opener.postMessage({ ob: 1, ...m }, TARGET); } catch (e) {} };
   // Repeats so the link comes back by itself if the presenter page is refreshed
   tell({ type: 'hello', id }); setInterval(() => tell({ type: 'hello', id }), 1000);
-  addEventListener('click', () => { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); });
+  addEventListener('click', () => { if (!document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); });
   document.addEventListener('fullscreenchange', hint);
   addEventListener('keydown', e => { if (['ArrowRight', 'ArrowLeft', 'PageDown', 'PageUp', ' ', 'b', 'B', '.'].includes(e.key)) { e.preventDefault(); tell({ type: 'key', key: e.key }); } });
   addEventListener('mousemove', () => { document.body.classList.add('mouse'); clearTimeout(mt); mt = setTimeout(() => document.body.classList.remove('mouse'), 1500); });
@@ -370,8 +506,121 @@ function presenter() {
     timers[c.id] = setTimeout(() => { delete timers[c.id]; dbDo(s => s.put(c)).catch(storeFail); }, now ? 0 : 500);
   }
 
+  /* online session: sends the same public fields as the resident window, encrypted */
+  const net = (() => {
+    let on = null, user = null, sState = false, sLaser = false, laser = null, busy = false, status = '', seen = new Map(), watching = 0;
+    const ss = { get: () => { try { return JSON.parse(sessionStorage.getItem('ob.net')); } catch (e) { return null; } }, set: v => { try { v ? sessionStorage.setItem('ob.net', JSON.stringify(v)) : sessionStorage.removeItem('ob.net'); } catch (e) {} } };
+    async function post(url, body) {
+      const r = await fetch(`${url}?key=${encodeURIComponent(CFG.key)}`, { method: 'POST', body, signal: AbortSignal.timeout(15000) });
+      if (!r.ok) throw Object.assign(new Error('Sign-in replied ' + r.status), { status: r.status }); return r.json();
+    }
+    async function auth() { // an anonymous ID, so only this browser can change the sessions it starts
+      if (user && Date.now() < user.until) return user;
+      const old = ls.get('fb'); let d = null;
+      if (old) try { d = await post(RENEW, new URLSearchParams({ grant_type: 'refresh_token', refresh_token: old })); } catch (e) { if (e.status !== 400) throw e; }
+      if (!d) { const n = await post(AUTH, new Blob(['{"returnSecureToken":true}'], { type: 'application/json' })); d = { id_token: n.idToken, refresh_token: n.refreshToken, expires_in: n.expiresIn, user_id: n.localId }; }
+      ls.set('fb', d.refresh_token);
+      return user = { token: d.id_token, uid: d.user_id, until: Date.now() + (d.expires_in - 300) * 1000 };
+    }
+    const write = async (path, method, body) => dbReq(path, { method, body, token: (await auth()).token });
+    const link = () => `${PAGE}#join=${on.id}.${on.secret}`;
+    function ui(t) {
+      if (t !== undefined) status = t;
+      $('net').textContent = !on ? 'Go online' : 'Online: ' + (status || `${watching} watching`);
+      $('net').className = !on ? '' : status.startsWith('re') ? 'bad' : 'up';
+      $('netOff').hidden = !!on; $('netOn').hidden = !on;
+      if (on) { $('netLink').value = link(); $('netWho').textContent = watching ? `${watching} device${watching === 1 ? '' : 's'} watching now.` : 'Nobody has opened the link yet.'; }
+    }
+    async function small(src) { // large pictures are sent at up to 2200 pixels; the original stays in the case
+      if (src.length < 9e5 || !/^data:[^,]*;base64,/.test(src)) return src;
+      const m = new Image(); m.src = src; await m.decode(); const k = Math.min(1, 2200 / Math.max(m.naturalWidth, m.naturalHeight));
+      const c = h('canvas', { width: Math.round(m.naturalWidth * k), height: Math.round(m.naturalHeight * k) }), g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(m, 0, 0, c.width, c.height);
+      const o = c.toDataURL('image/jpeg', .9); return o.length < src.length ? o : src;
+    }
+    function upload(s, src) {
+      if (!s.pics.has(src)) {
+        const i = rnd(12), p = (async () => {
+          const v = await small(src), b = v.match(/^data:(image\/[\w.+-]+);base64,/), head = utf((b ? b[1] : '') + '\0'), data = b ? unb64(v.slice(b[0].length)) : utf(v);
+          const u = new Uint8Array(head.length + data.length); u.set(head); u.set(data, head.length);
+          await write(`${s.id}/i/${i}`, 'PUT', await seal(s.key, s.id + '/i/' + i, u)); s.sent.add(src); return i;
+        })();
+        s.pics.set(src, p); p.catch(() => s.pics.delete(src));
+      }
+      return s.pics.get(src);
+    }
+    async function pump() { // one request at a time, always carrying the newest state
+      if (busy || !on) return; busy = true; let denied = 0;
+      while (on && (sState || sLaser)) {
+        const s = on, doS = sState, doL = sLaser; sState = sLaser = false;
+        try {
+          const body = {};
+          if (doS) {
+            const pub = livePub(); let ids = [];
+            if (pub && pub.images.some(i => !s.sent.has(i.src))) {
+              ui('sending pictures…'); ids = await Promise.all(pub.images.map(i => upload(s, i.src)));
+              if (sState) { sLaser = sLaser || doL; continue; }   // something newer was clicked while these uploaded
+            } else if (pub) ids = await Promise.all(pub.images.map(i => upload(s, i.src)));
+            const st = { pub: pub && { ...pub, images: pub.images.map((x, i) => ({ id: ids[i], caption: x.caption })) }, view, strokes, dark, blank };
+            body.state = await seal(s.key, s.id + '/state', utf(JSON.stringify(st)));
+          }
+          if (doL) body.laser = await seal(s.key, s.id + '/laser', utf(JSON.stringify(laser)));
+          if (on !== s) continue;
+          await write(s.id + '/live', 'PATCH', body); denied = 0; ui(''); await wait(60);
+        } catch (e) {
+          if (on !== s) continue;
+          sState = sState || doS; sLaser = sLaser || doL;
+          if ((e.status === 401 || e.status === 403) && ++denied >= 3) { stop(); toast('The online session has ended. Start a new one to keep going.', 9000); break; }
+          if (denied) user = null;
+          ui('reconnecting…'); await wait(2000);
+        }
+      }
+      busy = false; if (on && (sState || sLaser)) pump();
+    }
+    function stop() { on = null; watching = 0; seen = new Map(); ss.set(null); ui(''); }
+    async function use(d) { on = { ...d, key: await netKey(d.secret), pics: new Map(), sent: new Set() }; ui(''); sState = true; pump(); }
+    async function start() {
+      $('netErr').textContent = ''; $('netStart').disabled = true;
+      try {
+        const u = await auth(), old = ls.get('netOld');
+        if (old) await write(old, 'DELETE').catch(() => {});   // left behind if the browser was closed without ending
+        const d = { id: rnd(18), secret: rnd(32), exp: Date.now() + 12 * 3600e3 };
+        const k = await netKey(d.secret);
+        await write(d.id, 'PUT', { owner: u.uid, exp: d.exp, live: { laser: await seal(k, d.id + '/laser', utf('null')) } });
+        ls.set('netOld', d.id); ss.set(d); await use(d);
+      } catch (e) {
+        $('netErr').textContent = e.status ? `The online service refused to start a session (${e.message}). Check the Firebase setup.` : 'Could not reach the online service. Check the internet connection. A work network may be blocking it.';
+      }
+      $('netStart').disabled = false;
+    }
+    async function finish() {
+      if (!confirm('End the online session? The link will stop working for everyone.')) return;
+      const id = on && on.id; $('netErr').textContent = ''; $('netEnd').disabled = true;
+      try { if (id) await write(id, 'DELETE'); ls.set('netOld', ''); stop(); }
+      catch (e) { if (e.status) stop(); else $('netErr').textContent = 'Could not reach the online service, so the link still works. Try again.'; }
+      $('netEnd').disabled = false;
+    }
+    async function count() {
+      const s = on; if (!s) return;
+      try {
+        const p = await dbReq(s.id + '/p') || {}, now = Date.now(); if (on !== s) return;
+        for (const k of seen.keys()) if (!(k in p)) seen.delete(k);
+        for (const [k, v] of Object.entries(p)) if (!seen.has(k) || seen.get(k).v !== v) seen.set(k, { v, at: now });
+        watching = [...seen.values()].filter(x => now - x.at < 40000).length; ui();
+      } catch (e) {}
+    }
+    setInterval(count, 4000);
+    $('net').onclick = () => { $('netErr').textContent = CFG.db ? '' : 'Online sessions are not set up in this copy yet.'; $('netStart').disabled = !CFG.db; ui(); $('netD').showModal(); };
+    $('netStart').onclick = start; $('netEnd').onclick = finish;
+    $('netCopy').onclick = async () => { try { await navigator.clipboard.writeText(link()); } catch (e) { $('netLink').select(); document.execCommand('copy'); } $('netCopy').textContent = 'Copied'; setTimeout(() => $('netCopy').textContent = 'Copy link', 2000); };
+    return {
+      changed(m) { if (!on) return; if (m.type === 'laser') { laser = m.p; sLaser = true; } else sState = true; pump(); },
+      resume() { const d = ss.get(); if (d && d.exp > Date.now()) use(d); }
+    };
+  })();
+
   /* resident window link */
-  const send = m => { if (aud && !aud.closed) aud.postMessage({ ob: 1, ...m }, TARGET); };
+  const send = m => { if (aud && !aud.closed) aud.postMessage({ ob: 1, ...m }, TARGET); net.changed(m); };
   // Only these fields ever leave the presenter window. Names, notes and questions stay here.
   const publicOf = x => ({ title: x.title, text: x.text, layout: x.layout, images: x.images.map(i => ({ src: i.src, caption: i.caption })) });
   function livePub() {
@@ -839,7 +1088,7 @@ function presenter() {
     if (!db) toast('This browser won\'t store cases between visits. Save to a file before you close, and open that file next time.', 10000);
     caseId = cases.some(c => c.id === ses.caseId) ? ses.caseId : cases[0] ? cases[0].id : null;
     if (caseId && ses.live && caseId === ses.caseId) live = ses.live;
-    setMode('present'); ready = true;
+    setMode('present'); ready = true; net.resume();
   })();
 }
 
